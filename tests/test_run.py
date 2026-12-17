@@ -103,3 +103,11 @@ def test_own_prices_offer_and_regular(tmp_path, monkeypatch):
     after = {p.name: p for p in run.own_prices("2026-12-25")}
     assert after["Coca-Cola"].price == 1.99 and after["Coca-Cola"].old_price is None and after["Coca-Cola"].promo == ""
     assert "Lait" not in after  # abgelaufenes Angebot ohne Standardpreis
+
+
+def test_zuordnung(tmp_path):
+    from scraper import zuordnung
+    d = tmp_path / "config" / "zuordnung"; d.mkdir(parents=True)
+    (d / "2026-12-17-a.csv").write_text("von,shop,nach,datum\nA,aldi_be,B,2026-12-17\nA,lidl_fr,none,2026-12-17\nC,aldi_lu,D,2026-12-17\n", encoding="utf-8")
+    (d / "2026-12-18-b.csv").write_text("von,shop,nach,datum\nA,aldi_be,E,2026-12-18\nC,aldi_lu,,2026-12-18\n", encoding="utf-8")
+    assert zuordnung.build(tmp_path) == {"A>aldi_be": "E", "A>lidl_fr": "none"}

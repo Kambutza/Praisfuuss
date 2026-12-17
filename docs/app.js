@@ -8,7 +8,8 @@ const COUNTRIES = { LU: "🇱🇺 Luxemburg", DE: "🇩🇪 Deutschland", FR: "�
 const FLAG = { LU: "🇱🇺", DE: "🇩🇪", FR: "🇫🇷", BE: "🇧🇪" };
 const PAGE = 60;
 const STOP = new Set(("de du des la le les et au aux en a d l un une avec sans pour par sur und mit ohne fur für der die das von im in am zum zur ca env x " +
-  "bio frais fraiche frische deutsche classic classique original extra fein premium nature natur doux mild pcs pc gr stuck piece").split(" "));
+  "bio frais fraiche frische deutsche classic classique original extra fein premium nature natur doux mild pcs pc gr stuck piece " +
+  "pet canette can dose flasche bouteille fles blik pack").split(" "));
 const $ = (id) => document.getElementById(id);
 const eur = (n) => n == null ? "" : n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 const norm = (s) => (s || "").toLowerCase().replace(/ß/g, "ss").replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -36,7 +37,7 @@ function concepts(text) {
     if (!w || STOP.has(w) || /\d/.test(w)) continue;
     let g = WORD_TO_GROUP.get(w);
     if (g == null && w.length > 4) g = WORD_TO_GROUP.get(w.replace(/(en|n|s|e)$/, ""));
-    if (g == null) for (const { t: term, i } of PREFIX_TERMS) if (w.startsWith(term) || w.endsWith(term)) { g = i; break; }
+    if (g == null) for (const { t: term, i } of PREFIX_TERMS) if (w.endsWith(term) || (w.startsWith(term) && w.length - term.length <= 2)) { g = i; break; } // Kräuterbutter = Butter, Buttermilch nicht
     if (g != null) out.add("#" + g);
     else if (w.length >= 3) out.add(w.length > 4 ? w.replace(/(e?s|x)$/, "") : w); // Mehrzahl ignorieren
   }
@@ -75,8 +76,21 @@ function variants(word) {
   const known = VOCAB_SET.has(base) || synonymsOf(base).length > 1 || VOCAB.some((v) => v.startsWith(base));
   const words = known ? [base] : [base, ...typoFixes(base)];
   const set = new Set();
-  for (const w of words) set.add(w), synonymsOf(w).forEach((t) => set.add(t));
+  for (const w of words) set.add(w);
+  // Übersetzungen nur als ganzes Wort oder Wortende (Kräuterbutter), nicht Buttermilch/Butterkeks
+  for (const w of words) synonymsOf(w).forEach((t) => set.has(t) || set.add("=" + t));
   return [...set];
+}
+
+const STRICT = new Map();
+function strictHit(text, t) {
+  let re = STRICT.get(t);
+  if (!re) {
+    const e = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    re = new RegExp(`${e}(?:s|n|e|en|x)?(?=[^a-z0-9]|$)`);
+    STRICT.set(t, re);
+  }
+  return re.test(text);
 }
 
 function synonymsOf(word) {
@@ -99,6 +113,8 @@ async function init() {
     load("data/products.json", []), load("data/history.json", {}),
     load("data/meta.json", {}), load("data/flyers.json", []),
   ]);
+  load("data/zuordnung.json", {}).then((m) => { serverMatches = m || {}; renderList(); });
+  setTimeout(() => { syncOwn().catch(() => {}); syncMatches().catch(() => {}); }, 3000); // Liegengebliebenes nachholen
   products = [];
   migrateOwn();
   const own = loadOwn(), mine = new Set(own.map((x) => x.url));
@@ -134,7 +150,7 @@ async function init() {
 }
 
 /** Trifft ein Suchwort? Kurze Wörter nur am Wortanfang (sonst findet „lait“ auch „Luxlait“). */
-const hit = (p, v) => v.length >= 5 ? p._s.includes(v) : p._s.includes(" " + v);
+const hit = (p, v) => v[0] === "=" ? strictHit(p._s, v.slice(1)) : v.length >= 5 ? p._s.includes(v) : p._s.includes(" " + v);
 
 const HIDDEN_KEY = "praisfuuss-ausgeblendet";
 
@@ -185,6 +201,8 @@ function applyOffer(x) {
 function makeProd(x, i) {
   x = applyOffer(x);
   const nameSet = concepts(x.name), nameC = [...nameSet];
+  // Marke zählt mit, wenn sie nicht im Namen steht (Delhaize: „Zero Sugar PET“, Marke Coca-Cola)
+  if (x.brand && !norm(x.name).includes(norm(x.brand))) concepts(x.brand).forEach((c) => nameSet.add(c));
   const country = countryOf(x);
   return { ...x, _i: i, _c: nameSet, _country: country, _own: isOwn(x), // Marke zählt separat (Bonus)
     _h: country === "DE" ? nameC[nameC.length - 1] : nameC[0], // Hauptwort: deutsch hinten, französisch vorne
@@ -240,7 +258,7 @@ function renderSummary(words) {
     if (!best[p._country] || p.unit_price < best[p._country].unit_price) best[p._country] = p;
   }
   const top = Object.values(best).sort((a, b) => a.unit_price - b.unit_price)[0];
-  const all = [...new Set(words.flat())];
+  const all = [...new Set(words.flat().map((v) => v.replace(/^=/, "")))];
   el.hidden = false;
   el.innerHTML = `<div class="sum-head">Günstigster Preis je Land, pro ${esc(unit)}</div><div class="sum-grid">` +
     Object.keys(COUNTRIES).map((c) => {
@@ -305,7 +323,10 @@ function similar(p) {
     let s = similarity(p._c, q._c);
     if (p.match && p.match === q.match) s = 2; // gleiche Artikelnummer (ALDI LU/BE)
     if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
-    if (s >= 0.5) res.push({ q, s });
+    if (s >= 0.5) res.push({ q, s: s + packScore(p, q), base: s });
+  }
+  if (p.ean) for (const q of products) if (q !== p && q._country !== p._country && sameEAN(p, q) && !q._expired) {
+    const o = res.find((r) => r.q === q); if (o) o.s = o.base = 3; else res.push({ q, s: 3, base: 3 });
   }
   // je Land das ähnlichste Produkt, bei fast gleicher Ähnlichkeit das günstigere
   const best = {};
@@ -331,11 +352,11 @@ function toggleDetail(e) {
   d.className = "detail";
   d.innerHTML = `
     <div class="countries"><b>Dasselbe in anderen Ländern</b>
-      ${sim.length ? `<ul class="cmp">${sim.map(({ q, s }) => {
+      ${sim.length ? `<ul class="cmp">${sim.map(({ q, s, base }) => { const b0 = base ?? s;
         const diff = (val(q) - mine) / mine;
         const tag = Math.abs(diff) < 0.005 ? "gleicher Preis" : `${diff > 0 ? "+" : "−"}${Math.abs(diff * 100).toFixed(0)} % ${mine === p.unit_price ? "pro " + p.base_unit : ""}`;
         return `<li class="item small${q._own ? " own" : ""}" style="--c:${shopColor(q.shop)}">${itemHTML(q,
-          `<div class="rel ${diff < 0 ? "cheaper" : ""}">${s >= 2 ? "gleiche Artikelnummer · " : s < 0.6 ? "ähnlich · " : ""}${tag} gegenüber ${esc(FLAG[p._country] || "")}</div>
+          `<div class="rel ${diff < 0 ? "cheaper" : ""}">${b0 >= 3 ? "gleicher Barcode · " : b0 >= 2 ? "gleiche Artikelnummer · " : b0 < 0.6 ? "ähnlich · " : ""}${sameSize(p, q) ? "" : "andere Größe · "}${tag} gegenüber ${esc(FLAG[p._country] || "")}</div>
            ${q.url.startsWith("http") ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">beim Händler ↗</a>` : ""}`)}</li>`;
       }).join("")}</ul>` : `<p>Kein passendes Produkt in den anderen Ländern gefunden.</p>`}
     </div>
@@ -368,7 +389,7 @@ function renderFlyerHits(words) {
   if (words.length) for (const f of flyerData) (f.pages || []).forEach((t, i) => {
     f._n ||= f.pages.map((x) => " " + norm(x));
     const n = f._n[i];
-    const pos = words.map((vs) => { for (const v of vs) { const k = v.length >= 5 ? n.indexOf(v) : n.indexOf(" " + v); if (k >= 0) return k + (v.length >= 5 ? 0 : 1); } return -1; });
+    const pos = words.map((vs) => { for (let v of vs) { v = v.replace(/^=/, ""); const k = v.length >= 5 ? n.indexOf(v) : n.indexOf(" " + v); if (k >= 0) return k + (v.length >= 5 ? 0 : 1); } return -1; });
     if (pos.every((k) => k >= 0)) hits.push({ f, page: i + 1, k: pos[0] - 1, t });
   });
   if (!hits.length) { el.hidden = true; return; }
@@ -416,24 +437,132 @@ function addToBasket(p) {
 }
 
 /** Dasselbe Produkt in einem anderen Shop: gleicher Begriff (Butter = Beurre), gleiche Einheit. */
-function equivalentIn(p, shop) {
+function equivalentIn(p, shop, it) {
+  const pick = it?.pick?.[shop] ?? learnedPick(p, shop);
+  if (pick === "none") return null; // „gibt es dort nicht“
+  if (pick) { const q = byId().get(pick); if (q && !q._expired) return { q, s: 2.5, picked: true }; }
   if (p.shop === shop) return { q: p, s: 3 };
+  let best = null;
+  for (const r of candidatesIn(p, shop, 0.5)) {
+    const better = !best || r.s > best.s + 0.05 ||
+      (Math.abs(r.s - best.s) <= 0.05 && (r.q.unit_price ?? r.q.price) < (best.q.unit_price ?? best.q.price));
+    if (better) best = r;
+  }
+  return best;
+}
+
+/** Packung: Anzahl × Einzelmenge, z. B. "6 x 50 cl" -> { n: 6, each: 0.5, unit: "l" }. */
+function packOf(p) {
+  if (p._pack !== undefined) return p._pack;
+  const t = norm(p.sales_unit || "") + " " + norm(p.name);
+  const m = t.replace(/(\d),(\d)/g, "$1.$2").match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)[\s-]*(kg|g|gr|l|cl|ml)\b/);
+  if (!m) return (p._pack = null);
+  const f = { kg: ["kg", 1], g: ["kg", 1000], gr: ["kg", 1000], l: ["l", 1], cl: ["l", 100], ml: ["l", 1000] }[m[3]];
+  return (p._pack = { n: +m[1] || 1, each: +m[2] / f[1], unit: f[0] });
+}
+
+/** Sorte: Zero/Light/ohne Zucker usw. dürfen nicht mit der normalen Sorte gemischt werden. */
+const VARIANTS = [["zero", /\b(zero|sans sucres?|zuckerfrei|ohne zucker|sugar free|0 ?% sucre)\b/], ["light", /\b(light|lite|diet|allege)\b/],
+  ["cherry", /\b(cherry|cerise|kirsch)\b/], ["vanille", /\b(vanill[ae])\b/], ["decaf", /\b(decaf|deca|entkoffeiniert|cafeine)\b/],
+  ["lactose", /\b(lactose|laktosefrei|sans lactose)\b/]];
+const variantOf = (p) => p._var ??= VARIANTS.filter(([, re]) => re.test(norm(p.name))).map(([k]) => k).join("+");
+
+/** Gleiche Größe und Sorte bevorzugen (33 cl, 0,5 l, 1,5 l haben ganz andere Literpreise). */
+function packScore(p, q) {
+  let s = variantOf(p) === variantOf(q) ? 0 : -0.4;
+  const a = packOf(p), b = packOf(q);
+  if (a && b && a.unit === b.unit) {
+    if (Math.abs(a.each - b.each) < 1e-6) s += a.n === b.n ? 0.3 : 0.15;
+    else s -= Math.min(0.3, 0.1 * Math.abs(Math.log2(a.each / b.each)));
+  }
+  return s;
+}
+
+const sizeLabel = (x) => { const k = packOf(x); if (!k) return ""; const e = k.unit === "l" ? (k.each < 1 ? `${Math.round(k.each * 100)} cl` : `${String(k.each).replace(".", ",")} l`) : (k.each < 1 ? `${Math.round(k.each * 1000)} g` : `${String(k.each).replace(".", ",")} kg`); return (k.n > 1 ? k.n + " × " : "") + e; };
+const sameEach = (p, q) => { const a = packOf(p), b = packOf(q); return !a || !b || (a.unit === b.unit && Math.abs(a.each - b.each) < 1e-6); };
+const sameSize = (p, q) => { const a = packOf(p), b = packOf(q); return !a || !b || (a.unit === b.unit && Math.abs(a.each - b.each) < 1e-6 && a.n === b.n); };
+
+/** Alle Kandidaten in einem Shop mit Ähnlichkeit (für die automatische Wahl und zum Selbst-Auswählen). */
+const sameEAN = (a, b) => a.ean && b.ean && a.ean.replace(/^0+/, "") === b.ean.replace(/^0+/, "");
+
+function candidatesIn(p, shop, min = 0.3, strict = true) {
   const scores = new Map();
   for (const c of p._c) for (const i of index.get(c) || []) if (products[i].shop === shop) scores.set(i, 1);
-  let best = null;
+  const out = [];
   for (const i of scores.keys()) {
     const q = products[i];
-    if (p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
-    if (!(p.match && p.match === q.match) && q._h && !p._c.has(q._h)) continue;
+    if (q._expired) continue;
+    if (strict && p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
+    if (strict && !(p.match && p.match === q.match) && q._h && !p._c.has(q._h)) continue;
     let s = similarity(p._c, q._c);
     if (p.match && p.match === q.match) s = 2;
     if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
-    if (s < 0.5) continue;
-    const better = !best || s > best.s + 0.05 ||
-      (Math.abs(s - best.s) <= 0.05 && (q.unit_price ?? q.price) < (best.q.unit_price ?? best.q.price));
-    if (better) best = { q, s };
+    if (s >= min) out.push({ q, s: s + packScore(p, q), base: s });
   }
-  return best;
+  // gleicher Barcode = genau dasselbe Produkt (bei selbst gescannten Preisen)
+  if (p.ean) for (const q of products) if (q.shop === shop && q !== p && sameEAN(p, q) && !q._expired) {
+    const o = out.find((r) => r.q === q); if (o) { o.s = o.base = 3; } else out.push({ q, s: 3, base: 3 });
+  }
+  return out.sort((a, b) => b.s - a.s || (a.q.unit_price ?? a.q.price) - (b.q.unit_price ?? b.q.price));
+}
+
+// ---- Im Korb selbst wählen, welches Produkt in einem Shop passt ------------------
+// Jede Auswahl wird gemerkt (auf diesem Gerät und, mit Schlüssel, auf GitHub für alle Geräte),
+// so wird der Abgleich mit der Zeit immer genauer.
+const MATCH_KEY = "praisfuuss-zuordnung", MATCH_PENDING = "praisfuuss-zuordnung-offen";
+let serverMatches = {};
+const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const learnedPick = (p, shop) => { const k = `${p.id}>${shop}`; const local = loadJSON(MATCH_KEY, {}); return k in local ? local[k] : serverMatches[k]; };
+
+function learnPick(p, shop, v) {
+  const local = loadJSON(MATCH_KEY, {}), pending = loadJSON(MATCH_PENDING, []);
+  const today = todayISO();
+  const set = (von, sh, nach) => { if (nach == null) delete local[`${von}>${sh}`]; else local[`${von}>${sh}`] = nach; pending.push({ von, shop: sh, nach: nach ?? "", datum: today }); };
+  set(p.id, shop, v);
+  const q = v && v !== "none" ? byId().get(v) : null;
+  if (q && q.shop !== p.shop) set(q.id, p.shop, p.id); // gilt auch umgekehrt
+  localStorage.setItem(MATCH_KEY, JSON.stringify(local));
+  localStorage.setItem(MATCH_PENDING, JSON.stringify(pending));
+  syncMatches().catch(() => {});
+}
+
+async function syncMatches() {
+  const pending = loadJSON(MATCH_PENDING, []);
+  if (!pending.length || !localStorage.getItem(GH_KEY)) return 0;
+  const csvq = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const text = "von,shop,nach,datum\n" + pending.map((x) => [x.von, x.shop, x.nach, x.datum].map(csvq).join(",")).join("\n") + "\n";
+  await pushFile(newFileName().replace("config/preise/", "config/zuordnung/"), text, `Zuordnung gelernt (${pending.length})`);
+  localStorage.setItem(MATCH_PENDING, "[]");
+  return pending.length;
+}
+function openPicker(i, shop) {
+  const list = loadList(), it = list[i]; if (!it) return;
+  const p = byId().get(it.id); if (!p) return;
+  const d = $("picker");
+  $("pickTitle").innerHTML = `${esc(p.name)} <small>${esc(p.sales_unit || "")}</small> bei ${esc(shopLabel(shop))}`;
+  $("pickQ").value = "";
+  const cur = equivalentIn(p, shop, it);
+  const draw = () => {
+    const words = $("pickQ").value.trim().split(/[\s\-–/]+/).filter(Boolean).map(variants);
+    let cands;
+    if (words.length) cands = products.filter((q) => q.shop === shop && !q._expired && words.every((vs) => vs.some((v) => hit(q, v)))).slice(0, 40).map((q) => ({ q, s: 0 }));
+    else { cands = candidatesIn(p, shop, 0.25, false).slice(0, 12); }
+    $("pickList").innerHTML = cands.length ? cands.map(({ q }) => `<li class="item small${cur?.q === q ? " chosen" : ""}" data-pick="${esc(q.id)}" style="--c:${shopColor(q.shop)}">
+        ${q.image ? `<img loading="lazy" src="${esc(q.image)}" alt="">` : `<div class="noimg"></div>`}
+        <div><div class="name">${esc(q.name)}</div><div class="brand">${esc([q.brand, q.sales_unit].filter(Boolean).join(" · "))}</div>
+          ${q.url.startsWith("http") ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">ansehen ↗</a>` : ""}</div>
+        <div class="price"><b>${eur(q.price)}</b>${q.unit_price != null ? `<span class="up">${eur(q.unit_price)} / ${esc(q.base_unit)}</span>` : ""}
+          <small>für deine Menge: ${eur(costFor(p, q) * it.qty)}</small></div></li>`).join("")
+      : `<p class="hint">Nichts gefunden. Suche oben nach einem anderen Wort (z. B. auf Französisch).</p>`;
+  };
+  $("pickQ").oninput = draw;
+  const save = (v) => { const l = loadList(); (l[i].pick ||= {}); v == null ? delete l[i].pick[shop] : (l[i].pick[shop] = v); saveList(l); learnPick(p, shop, v); d.close(); renderList(); };
+  $("pickList").onclick = (e) => { if (e.target.closest("a")) return; const li = e.target.closest("[data-pick]"); if (li) save(li.dataset.pick); };
+  $("pickNone").onclick = () => save("none");
+  $("pickAuto").onclick = () => save(null);
+  $("pickClose").onclick = () => d.close();
+  draw();
+  d.showModal();
 }
 
 /** Preis für die gleiche Menge wie das Original (z. B. 500 g), sonst Packungspreis. */
@@ -452,7 +581,7 @@ function renderList() {
     .sort((a, b) => countryOf({ shop: a }).localeCompare(countryOf({ shop: b })) || a.localeCompare(b));
   const rows = list.map((it) => {
     const p = byId().get(it.id);
-    return { it, p, cells: shops.map((s) => { if (!p) return null; const e = equivalentIn(p, s); return e && { ...e, cost: costFor(p, e.q) * it.qty }; }) };
+    return { it, p, cells: shops.map((s) => { if (!p) return null; const e = equivalentIn(p, s, it); return e && { ...e, cost: costFor(p, e.q) * it.qty }; }) };
   });
   const totals = shops.map((_, j) => {
     let sum = 0, missing = 0;
@@ -489,7 +618,8 @@ function renderList() {
         const min = Math.min(...cells.filter(Boolean).map((c) => c.cost));
         return `<tr><td><b>${esc(p ? p.name : it.name)}</b><small>${esc(shopLabel(it.shop))}${p?.sales_unit ? " · " + esc(p.sales_unit) : ""}${p ? "" : " · nicht mehr im Angebot"}</small></td>
           <td><input type="number" min="1" max="99" value="${it.qty}" data-qty="${i}" aria-label="Anzahl"></td>
-          ${cells.map((c) => c ? `<td class="${c.cost === min ? "cheap" : ""}${c.s < 0.6 ? " approx" : ""}" title="${esc(c.q.name + " " + (c.q.sales_unit || ""))}"><a href="${esc(c.q.url)}" target="_blank" rel="noopener">${eur(c.cost)}</a><small>${c.q === p ? "Original" : esc(c.q.name)}${c.s < 0.6 ? " (ähnlich)" : ""}</small></td>` : `<td class="na">–</td>`).join("")}
+          ${cells.map((c, j) => c ? `<td class="pickable ${c.cost === min ? "cheap" : ""}${(c.base ?? c.s) < 0.6 ? " approx" : ""}" data-cell="${i}" data-shop="${esc(shops[j])}" title="Antippen: anderes Produkt wählen"><b>${eur(c.cost)}</b><small>${c.q === p ? "Original" : esc(c.q.name)}${c.picked ? " ✓" : (c.base ?? c.s) < 0.6 ? " (ähnlich?)" : ""}</small>${c.q !== p && !sameSize(p, c.q) ? `<small class="size">${sameEach(p, c.q) ? "andere Packung" : "andere Größe"}: ${esc(sizeLabel(c.q) || c.q.sales_unit || "")}</small>` : ""}<small class="chg">ändern</small></td>`
+            : `<td class="na pickable" data-cell="${i}" data-shop="${esc(shops[j])}" title="Antippen: Produkt wählen">${it.pick?.[shops[j]] === "none" ? "gibt's nicht" : "–"}<small class="chg">wählen</small></td>`).join("")}
           <td><button class="x" data-del="${i}" aria-label="Entfernen">✕</button></td></tr>`;
       }).join("")}</tbody>
       <tfoot><tr><th>Summe</th><th></th>${totals.map((t) => `<th class="${t.sum === bestTotal && !t.missing ? "cheap" : ""}">${eur(t.sum)}${t.missing ? `<small>${t.missing} fehlt</small>` : ""}</th>`).join("")}<th></th></tr></tfoot>
@@ -502,14 +632,17 @@ function renderList() {
 function bestPlan(rows, shops) {
   const plan = {}; let total = 0, original = 0; const missing = [];
   rows.forEach(({ it, p, cells }) => {
-    const cs = cells.map((c, j) => c && { ...c, shop: shops[j] }).filter(Boolean);
+    let cs = cells.map((c, j) => c && { ...c, shop: shops[j] }).filter(Boolean);
     if (!cs.length) { missing.push(p ? p.name : it.name); return; }
+    if (cs.some((c) => (c.base ?? c.s) >= 0.6)) cs = cs.filter((c) => (c.base ?? c.s) >= 0.6); // unsichere Treffer nur, wenn es nichts Besseres gibt
+    const exact = (c) => c.q === p || c.picked || (c.base ?? c.s) >= 3 || (p && sameEach(p, c.q) && variantOf(p) === variantOf(c.q));
+    if (cs.some(exact)) cs = cs.filter(exact); // gleiche Größe und Sorte vor billigerem Literpreis in anderer Größe
     const b = cs.reduce((x, y) => (y.cost < x.cost ? y : x));
     const orig = cs.find((c) => c.q === p);
     original += orig ? orig.cost : b.cost;
     total += b.cost;
     const c = countryOf({ shop: b.shop });
-    ((plan[c] ||= {})[b.shop] ||= []).push({ q: b.q, qty: it.qty, cost: b.cost, approx: b.s < 0.6 });
+    ((plan[c] ||= {})[b.shop] ||= []).push({ q: b.q, qty: it.qty, cost: b.cost, approx: (b.base ?? b.s) < 0.6 });
   });
   return { plan, total, original, missing };
 }
@@ -565,7 +698,7 @@ function basketLink() {
   const list = loadList();
   const own = loadOwn().filter((o) => list.some((it) => it.id === o.id))
     .map(({ synced, ...o }) => o);
-  const data = { k: list.map((it) => [it.id, it.qty, it.name, it.shop]), d: [...loadDone()] };
+  const data = { k: list.map((it) => [it.id, it.qty, it.name, it.shop, ...(it.pick ? [it.pick] : [])]), d: [...loadDone()] };
   if (own.length) data.o = own;
   return `${location.origin}${location.pathname}#korb=${b64u(JSON.stringify(data))}`;
 }
@@ -596,7 +729,7 @@ function importBasket() {
     data.o.filter((o) => !have.has(o.url)).forEach((o) => { own.push({ ...o, synced: true }); addProduct(o); activeShops.add(o.shop); });
     localStorage.setItem(OWN_KEY, JSON.stringify(own));
   }
-  saveList((data.k || []).map(([id, qty, name, shop]) => ({ id, qty, name, shop })));
+  saveList((data.k || []).map(([id, qty, name, shop, pick]) => ({ id, qty, name, shop, ...(pick ? { pick } : {}) })));
   localStorage.setItem(DONE_KEY, JSON.stringify(data.d || []));
   const note = $("importNote");
   note.hidden = false;
@@ -637,6 +770,10 @@ function initList() {
   $("listTable").addEventListener("change", (e) => {
     const i = e.target.dataset.qty; if (i == null) return;
     const list = loadList(); list[i].qty = Math.max(1, Math.min(99, +e.target.value || 1)); saveList(list); renderList();
+  });
+  $("listTable").addEventListener("click", (e) => {
+    const td = e.target.closest("td[data-cell]");
+    if (td) { openPicker(+td.dataset.cell, td.dataset.shop); return; }
   });
   $("listTable").addEventListener("click", (e) => {
     const i = e.target.dataset.del; if (i == null) return;
@@ -810,15 +947,20 @@ function githubLink(rows) {
 
 /** Speichert Preise direkt im GitHub-Repo (mit dem Schlüssel, der nur auf diesem Gerät liegt). */
 async function pushToGitHub(rows) {
+  if (!rows.length) return false;
+  return pushFile(newFileName(), toCSV(rows), `Preise erfasst: ${rows.map((x) => x.name).join(", ").slice(0, 60)}`);
+}
+
+async function pushFile(path, text, message) {
   const token = localStorage.getItem(GH_KEY);
-  if (!token || !rows.length) return false;
+  if (!token) return false;
   const { owner, repo } = ghRepo();
-  const bytes = new TextEncoder().encode(toCSV(rows));
-  const content = btoa(String.fromCharCode(...bytes));
-  const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${newFileName()}`, {
+  const bytes = new TextEncoder().encode(text);
+  let bin = ""; bytes.forEach((b) => (bin += String.fromCharCode(b)));
+  const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${path}`, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
-    body: JSON.stringify({ message: `Preise erfasst: ${rows.map((x) => x.name).join(", ").slice(0, 60)}`, content }),
+    body: JSON.stringify({ message, content: btoa(bin) }),
   });
   if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Schlüssel ungültig oder ohne Schreibrecht" : "GitHub-Fehler " + r.status);
   return true;
@@ -994,6 +1136,7 @@ function initEntry() {
     if (!r || !r.ok || !(await r.json()).permissions?.push) { $("ghState").textContent = "Dieser Schlüssel hat kein Schreibrecht auf das Repo. Bitte prüfen."; return; }
     localStorage.setItem(GH_KEY, v); keyInput.value = ""; showKeyState();
     syncOwn().then((n) => n && ($("ghState").textContent += ` ${n} gespeicherte Preise hochgeladen.`)).catch(() => {});
+    syncMatches().catch(() => {});
   });
   $("exportOwn").addEventListener("click", () => {
     const own = loadOwn();

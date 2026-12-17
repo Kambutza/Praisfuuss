@@ -193,3 +193,16 @@ main { padding-bottom: 80px; }
 .scanner button { border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; background: var(--bg); color: var(--text); font: inherit; }
 .linkbtn { border: none; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
 .install-hint { font-size: 13px; color: var(--muted); }
+
+/* Produkt im Korb selbst wählen */
+.ltable td.pickable { cursor: pointer; }
+.ltable td .chg { color: var(--accent); font-size: 11px; text-decoration: underline; }
+.picker { width: min(560px, 96vw); }
+.picker h2 small { color: var(--muted); font-weight: 400; }
+.picker #pickQ { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font-size: 16px; margin-bottom: 8px; }
+.pick-list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 55vh; overflow: auto; display: grid; gap: 6px; }
+.pick-list .item { cursor: pointer; }
+.pick-list .item.chosen { outline: 2px solid var(--good); }
+.pick-list .price small { display: block; color: var(--muted); font-size: 11px; }
+.picker .row { flex-wrap: wrap; }
+.ltable td small.size { color: var(--promo); }

@@ -111,6 +111,18 @@
     </form>
   </dialog>
 
+  <dialog id="picker" class="entry picker">
+    <h2 id="pickTitle"></h2>
+    <p class="hint">Tippe auf das Produkt, das wirklich passt (gleiche Sorte und Größe). Deine Wahl wird gemerkt und mit GitHub-Schlüssel für alle Geräte gespeichert, so wird der Abgleich immer genauer.</p>
+    <input id="pickQ" type="search" placeholder="anderes Produkt in diesem Shop suchen …" autocomplete="off">
+    <ul id="pickList" class="pick-list"></ul>
+    <span class="row">
+      <button type="button" id="pickNone">❌ Gibt es dort nicht</button>
+      <button type="button" id="pickAuto">↺ Automatisch</button>
+      <button type="button" id="pickClose" class="ghost">Schließen</button>
+    </span>
+  </dialog>
+
   <dialog id="scanner" class="scanner">
     <div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-line"></div></div>
     <p id="scanMsg"></p>
