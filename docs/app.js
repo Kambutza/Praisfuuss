@@ -179,6 +179,8 @@ function renderShopBar() {
 const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const deDate = (iso) => iso ? iso.split("-").reverse().join(".") : "";
 const isOwn = (p) => String(p.url || "").startsWith("eigen:");
+/** Nur auf Geräten mit GitHub-Schlüssel (also bei dir) gibt es „Meine Produkte“, Ändern und Löschen. */
+const isOwner = () => !!localStorage.getItem("praisfuuss-github-schluessel");
 
 /** Selbst erfasste Preise: Angebotspreis gilt bis „gültig bis“, danach wieder der Standardpreis. */
 function applyOffer(x) {
@@ -230,6 +232,9 @@ const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
 
 function update() {
   const words = $("q").value.trim().split(/[\s\-–/]+/).filter(Boolean).map(variants);
+  const owner = isOwner();
+  $("mineBtn").hidden = !owner; $("onlyMine").closest("label").hidden = !owner;
+  if (!owner) $("onlyMine").checked = false;
   const promo = $("onlyPromo").checked, mine = $("onlyMine").checked;
   current = products.filter((p) =>
     !p._expired && (mine ? p._own : activeShops.has(p.shop)) && words.every((vs) => vs.some((v) => hit(p, v))) &&
@@ -288,7 +293,7 @@ function itemHTML(p, extra = "") {
         <div class="brand">${esc([p.brand, p.sales_unit].filter(Boolean).join(" · "))}</div>
         ${p.promo ? `<div class="promo${p._offer ? " offer" : ""}">${p._offer ? "🏷️ " : ""}${esc(p.promo)}</div>` : ""}
         ${p._note ? `<div class="expired">${esc(p._note)}</div>` : ""}
-        ${p._own ? `<div class="own-tag">✍️ selbst erfasst${p.entered ? " am " + deDate(p.entered) : ""}${p.regular_price != null && p._offer && !p.old_price ? ` · Standardpreis ${eur(p.regular_price)}` : ""} <button class="edit" data-pid="${p._i}" title="Preis ändern">✏️ ändern</button> <button class="edit del" data-del-own="${p._i}" title="Eintrag löschen">🗑</button></div>` : ""}
+        ${p._own ? `<div class="own-tag">✍️ selbst erfasst${p.entered ? " am " + deDate(p.entered) : ""}${p.regular_price != null && p._offer && !p.old_price ? ` · Standardpreis ${eur(p.regular_price)}` : ""} ${isOwner() ? `<button class="edit" data-pid="${p._i}" title="Preis ändern">✏️ ändern</button> <button class="edit del" data-del-own="${p._i}" title="Eintrag löschen">🗑</button>` : ""}</div>` : ""}
         ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}${extra}
       </div>
       <div class="price">
@@ -1225,11 +1230,11 @@ function initEntry() {
   showKeyState();
   $("saveKey").addEventListener("click", async () => {
     const v = keyInput.value.trim();
-    if (!v) { localStorage.removeItem(GH_KEY); showKeyState(); return; }
+    if (!v) { localStorage.removeItem(GH_KEY); showKeyState(); update(); return; }
     const { owner, repo } = ghRepo();
     const r = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: { Authorization: `Bearer ${v}` } }).catch(() => null);
     if (!r || !r.ok || !(await r.json()).permissions?.push) { $("ghState").textContent = "Dieser Schlüssel hat kein Schreibrecht auf das Repo. Bitte prüfen."; return; }
-    localStorage.setItem(GH_KEY, v); keyInput.value = ""; showKeyState();
+    localStorage.setItem(GH_KEY, v); keyInput.value = ""; showKeyState(); update();
     syncOwn().then((n) => n && ($("ghState").textContent += ` ${n} gespeicherte Preise hochgeladen.`)).catch(() => {});
     syncMatches().catch(() => {});
   });
