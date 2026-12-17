@@ -7,7 +7,8 @@ const SHOPS = {
 const COUNTRIES = { LU: "🇱🇺 Luxemburg", DE: "🇩🇪 Deutschland", FR: "🇫🇷 Frankreich", BE: "🇧🇪 Belgien" };
 const FLAG = { LU: "🇱🇺", DE: "🇩🇪", FR: "🇫🇷", BE: "🇧🇪" };
 const PAGE = 60;
-const STOP = new Set("de du des la le les et au aux en a d l un une avec sans pour par sur und mit ohne fur für der die das von im in am zum zur ca env x".split(" "));
+const STOP = new Set(("de du des la le les et au aux en a d l un une avec sans pour par sur und mit ohne fur für der die das von im in am zum zur ca env x " +
+  "bio frais fraiche frische deutsche classic classique original extra fein premium nature natur doux mild pcs pc gr stuck piece").split(" "));
 const $ = (id) => document.getElementById(id);
 const eur = (n) => n == null ? "" : n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 const norm = (s) => (s || "").toLowerCase().replace(/ß/g, "ss").replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -155,7 +156,10 @@ function renderShopBar() {
 
 function addProduct(x) {
   const i = products.length;
-  const prod = { ...x, _i: i, _c: concepts([x.brand, x.name].join(" ")), _country: countryOf(x),
+  const nameSet = concepts(x.name), nameC = [...nameSet];
+  const country = countryOf(x);
+  const prod = { ...x, _i: i, _c: nameSet, _country: country, // Marke zählt separat (Bonus)
+    _h: country === "DE" ? nameC[nameC.length - 1] : nameC[0], // Hauptwort: deutsch hinten, französisch vorne
     _s: " " + norm([x.name, x.brand, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " ") };
   products.push(prod);
   for (const c of prod._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(i); }
@@ -256,6 +260,7 @@ function similar(p) {
     const q = products[i];
     if (q === p || q._country === p._country) continue;
     if (p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
+    if (!(p.match && p.match === q.match) && q._h && !p._c.has(q._h)) continue; // z. B. keine „Sauce für Nudeln“ statt Nudeln
     let s = similarity(p._c, q._c);
     if (p.match && p.match === q.match) s = 2; // gleiche Artikelnummer (ALDI LU/BE)
     if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
@@ -354,6 +359,7 @@ function equivalentIn(p, shop) {
   for (const i of scores.keys()) {
     const q = products[i];
     if (p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
+    if (!(p.match && p.match === q.match) && q._h && !p._c.has(q._h)) continue;
     let s = similarity(p._c, q._c);
     if (p.match && p.match === q.match) s = 2;
     if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
@@ -423,10 +429,75 @@ function renderList() {
       }).join("")}</tbody>
       <tfoot><tr><th>Summe</th><th></th>${totals.map((t) => `<th class="${t.sum === bestTotal && !t.missing ? "cheap" : ""}">${eur(t.sum)}${t.missing ? `<small>${t.missing} fehlt</small>` : ""}</th>`).join("")}<th></th></tr></tfoot>
     </table></div>
+    ${bestPlanHTML(rows, shops, perCountry, bestCountry)}
     <p class="hint">In jedem Shop wird dasselbe Produkt gesucht (auch auf Französisch/Deutsch) und für die <b>gleiche Menge</b> gerechnet, z. B. 500 g. „ähnlich“ heißt: kein genau gleiches Produkt gefunden.</p>`;
 }
 
+/** Günstigste Einkaufsliste: jedes Produkt dort, wo es am billigsten ist, nach Land und Geschäft sortiert. */
+function bestPlan(rows, shops) {
+  const plan = {}; let total = 0, original = 0; const missing = [];
+  rows.forEach(({ it, p, cells }) => {
+    const cs = cells.map((c, j) => c && { ...c, shop: shops[j] }).filter(Boolean);
+    if (!cs.length) { missing.push(p ? p.name : it.name); return; }
+    const b = cs.reduce((x, y) => (y.cost < x.cost ? y : x));
+    const orig = cs.find((c) => c.q === p);
+    original += orig ? orig.cost : b.cost;
+    total += b.cost;
+    const c = countryOf({ shop: b.shop });
+    ((plan[c] ||= {})[b.shop] ||= []).push({ q: b.q, qty: it.qty, cost: b.cost, approx: b.s < 0.6 });
+  });
+  return { plan, total, original, missing };
+}
+
+function planText(bp) {
+  const lines = ["🧺 Meine günstigste Einkaufsliste (Praisfuuss)", ""];
+  for (const c of Object.keys(COUNTRIES)) {
+    if (!bp.plan[c]) continue;
+    lines.push(COUNTRIES[c]);
+    for (const [shop, items] of Object.entries(bp.plan[c])) {
+      lines.push(`  ${SHOPS[shop] || shop}:`);
+      items.forEach((x) => lines.push(`   ☐ ${x.qty} × ${x.q.name}${x.q.sales_unit ? " (" + x.q.sales_unit + ")" : ""} – ${eur(x.cost)}`));
+    }
+    lines.push("");
+  }
+  lines.push(`Gesamt: ${eur(bp.total)}`);
+  if (bp.missing.length) lines.push(`Nirgends gefunden: ${bp.missing.join(", ")}`);
+  lines.push(location.origin + location.pathname);
+  return lines.join("\n");
+}
+
+function bestPlanHTML(rows, shops, perCountry, bestCountry) {
+  const bp = bestPlan(rows, shops);
+  bestPlanHTML.last = bp;
+  if (!Object.keys(bp.plan).length) return "";
+  const stops = Object.values(bp.plan).reduce((n, x) => n + Object.keys(x).length, 0);
+  const saveVsOrig = bp.original - bp.total;
+  const saveVsCountry = bestCountry != null ? bestCountry - bp.total : null;
+  return `<section class="plan" id="plan">
+    <div class="plan-head"><h3>🧾 Meine günstigste Einkaufsliste</h3>
+      <span><button type="button" id="sharePlan">Teilen</button> <button type="button" id="printPlan">Drucken</button></span></div>
+    <p class="plan-sum"><b>${eur(bp.total)}</b> in ${stops} ${stops === 1 ? "Geschäft" : "Geschäften"}
+      ${saveVsOrig > 0.005 ? ` · <span class="good">${eur(saveVsOrig)} gespart</span> gegenüber deiner Auswahl` : ""}
+      ${saveVsCountry > 0.005 ? ` · ${eur(saveVsCountry)} günstiger als alles in einem Land` : ""}</p>
+    ${Object.keys(COUNTRIES).filter((c) => bp.plan[c]).map((c) => `<div class="plan-country"><h4>${COUNTRIES[c]}</h4>
+      ${Object.entries(bp.plan[c]).map(([shop, items]) => `<div class="plan-shop" style="--c:${shopColor(shop)}"><b>${esc(SHOPS[shop] || shop)}</b>
+        <span class="plan-shop-sum">${eur(items.reduce((n, x) => n + x.cost, 0))}</span>
+        <ul>${items.map((x) => `<li><label><input type="checkbox"> ${x.qty} × ${esc(x.q.name)}${x.q.sales_unit ? ` <small>${esc(x.q.sales_unit)}</small>` : ""}${x.approx ? ` <small>(ähnlich)</small>` : ""}</label><span>${eur(x.cost)}</span></li>`).join("")}</ul></div>`).join("")}
+    </div>`).join("")}
+    ${bp.missing.length ? `<p class="hint">Nirgends gefunden: ${esc(bp.missing.join(", "))}</p>` : ""}
+    <p class="hint">Preise ohne Gewähr. Fahrtkosten sind nicht eingerechnet.</p>
+  </section>`;
+}
+
 function initList() {
+  $("listTable").addEventListener("click", async (e) => {
+    if (e.target.id === "printPlan") { document.body.classList.add("print-plan"); window.print(); setTimeout(() => document.body.classList.remove("print-plan"), 500); }
+    if (e.target.id === "sharePlan") {
+      const text = planText(bestPlanHTML.last);
+      if (navigator.share) { try { await navigator.share({ title: "Meine Einkaufsliste", text }); } catch {} }
+      else { await navigator.clipboard.writeText(text); e.target.textContent = "Kopiert ✓"; }
+    }
+  });
   $("results").addEventListener("click", (e) => {
     const b = e.target.closest(".basket"); if (!b) return;
     e.stopPropagation();
@@ -491,22 +562,63 @@ function saveEntry(e) {
   const own = loadOwn(); own.push(x); localStorage.setItem(OWN_KEY, JSON.stringify(own));
   localStorage.setItem("praisfuuss-letzter-laden", shop);
   addProduct(x);
-  renderShopBar(); update();
-  $("entryMsg").innerHTML = `Gespeichert ✓ (auf diesem Handy). <a href="${githubLink([x])}" target="_blank" rel="noopener">Dauerhaft auf GitHub speichern ↗</a>`;
+  activeShops.add(shop); // neuer Laden soll sofort sichtbar sein
+  VOCAB_SET.add(norm(x.name));
+  $("q").value = x.name; // gleich anzeigen
+  renderShopBar(); shown = PAGE; update(); renderList();
+  if (localStorage.getItem(GH_KEY)) {
+    $("entryMsg").textContent = "Gespeichert ✓ – wird auf GitHub gespeichert …";
+    syncOwn().then((n) => { $("entryMsg").textContent = `Gespeichert ✓ und auf GitHub gesichert${n > 1 ? ` (${n} Preise)` : ""}. In ein paar Minuten steht er für alle Geräte auf der Seite.`; })
+      .catch((err) => { $("entryMsg").textContent = `Auf diesem Handy gespeichert ✓. GitHub ging nicht (${err.message}), wird beim nächsten Mal erneut versucht.`; });
+  } else {
+    $("entryMsg").innerHTML = `Gespeichert ✓ (auf diesem Handy). <a href="${githubLink([x])}" target="_blank" rel="noopener">Auf GitHub speichern ↗</a> · Tipp: unten „Automatisch auf GitHub speichern“ einrichten.`;
+  }
   f.name.value = ""; f.brand.value = ""; f.price.value = ""; f.qty.value = ""; f.ean.value = "";
 }
 
 /** Link auf GitHub, der eine CSV-Datei mit den Preisen vorbereitet: dort nur noch "Commit" drücken. */
-function githubLink(rows) {
-  const owner = location.hostname.split(".")[0];
-  const repo = location.pathname.split("/").filter(Boolean)[0] || "Praisfuuss";
+const GH_KEY = "praisfuuss-github-schluessel";
+const ghRepo = () => ({ owner: location.hostname.split(".")[0], repo: location.pathname.split("/").filter(Boolean)[0] || "Praisfuuss" });
+
+function toCSV(rows) {
   const csvq = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\n" + rows.map((x) =>
+  return "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\n" + rows.map((x) =>
     [x.shop, x.name, x.brand, String(x.price).replace(".", ","), x.sales_unit,
      x.unit_price ? `${String(x.unit_price).replace(".", ",")} € je 1 ${x.base_unit === "Stück" ? "Stück" : x.base_unit}` : "",
      (x.promo || "").replace(/\D+/g, "").replace(/(\d{2})(\d{2})(\d{4})/, "$3-$2-$1"), "", x.ean].map(csvq).join(",")).join("\n") + "\n";
-  const file = `config/preise/${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.csv`;
-  return `https://github.com/${owner}/${repo}/new/main?filename=${encodeURIComponent(file)}&value=${encodeURIComponent(csv)}`;
+}
+
+const newFileName = () => `config/preise/${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}-${Math.random().toString(36).slice(2, 6)}.csv`;
+
+function githubLink(rows) {
+  const { owner, repo } = ghRepo();
+  return `https://github.com/${owner}/${repo}/new/main?filename=${encodeURIComponent(newFileName())}&value=${encodeURIComponent(toCSV(rows))}`;
+}
+
+/** Speichert Preise direkt im GitHub-Repo (mit dem Schlüssel, der nur auf diesem Gerät liegt). */
+async function pushToGitHub(rows) {
+  const token = localStorage.getItem(GH_KEY);
+  if (!token || !rows.length) return false;
+  const { owner, repo } = ghRepo();
+  const bytes = new TextEncoder().encode(toCSV(rows));
+  const content = btoa(String.fromCharCode(...bytes));
+  const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${newFileName()}`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+    body: JSON.stringify({ message: `Preise erfasst: ${rows.map((x) => x.name).join(", ").slice(0, 60)}`, content }),
+  });
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "Schlüssel ungültig oder ohne Schreibrecht" : "GitHub-Fehler " + r.status);
+  return true;
+}
+
+/** Alle noch nicht hochgeladenen eigenen Preise senden. */
+async function syncOwn() {
+  const own = loadOwn(), pending = own.filter((x) => !x.synced);
+  if (!pending.length || !localStorage.getItem(GH_KEY)) return null;
+  await pushToGitHub(pending);
+  pending.forEach((x) => (x.synced = true));
+  localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  return pending.length;
 }
 
 async function scanBarcode() {
@@ -552,6 +664,18 @@ function initEntry() {
   $("entry").querySelector("form").addEventListener("submit", saveEntry);
   $("scanBtn").addEventListener("click", scanBarcode);
   $("closeEntry").addEventListener("click", () => { $("scanVideo").hidden = true; $("entry").close(); });
+  const keyInput = $("ghKey");
+  const showKeyState = () => { $("ghState").textContent = localStorage.getItem(GH_KEY) ? "✓ eingerichtet: Preise werden automatisch auf GitHub gespeichert." : "Noch nicht eingerichtet."; };
+  showKeyState();
+  $("saveKey").addEventListener("click", async () => {
+    const v = keyInput.value.trim();
+    if (!v) { localStorage.removeItem(GH_KEY); showKeyState(); return; }
+    const { owner, repo } = ghRepo();
+    const r = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: { Authorization: `Bearer ${v}` } }).catch(() => null);
+    if (!r || !r.ok || !(await r.json()).permissions?.push) { $("ghState").textContent = "Dieser Schlüssel hat kein Schreibrecht auf das Repo. Bitte prüfen."; return; }
+    localStorage.setItem(GH_KEY, v); keyInput.value = ""; showKeyState();
+    syncOwn().then((n) => n && ($("ghState").textContent += ` ${n} gespeicherte Preise hochgeladen.`)).catch(() => {});
+  });
   $("exportOwn").addEventListener("click", () => {
     const own = loadOwn();
     if (!own.length) { $("entryMsg").textContent = "Noch keine eigenen Preise auf diesem Handy."; return; }

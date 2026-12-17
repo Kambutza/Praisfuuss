@@ -1,0 +1,41 @@
+name: Eigene Preise übernehmen
+
+# Läuft, sobald auf der Webseite (oder direkt auf GitHub) Preise erfasst wurden.
+# Holt keine Shop-Preise neu, sondern übernimmt nur die eigenen Einträge.
+on:
+  push:
+    paths: ["config/preise/**", "config/eigene_preise.csv"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preise
+  cancel-in-progress: false
+
+jobs:
+  uebernehmen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Eigene Preise einlesen
+        run: python -m scraper.run eigene
+      - name: Daten speichern
+        run: |
+          git config user.name "preis-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo "Keine Änderungen."
+          else
+            git commit -m "Eigene Preise übernommen"
+            git pull --rebase --autostash -q || true
+            git push
+          fi

@@ -64,3 +64,17 @@ def test_failed_shop_keeps_old_data(tmp_path, monkeypatch):
     assert sum(p["shop"] == "norma_de" for p in products) == 2
     meta = json.loads((tmp_path / "meta.json").read_text())
     assert meta["shops"]["norma_de"]["ok"] is False
+
+
+def test_only_own_prices_keeps_shop_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "DATA", tmp_path)
+    monkeypatch.setattr(run, "PoliteSession", FakeSession)
+    run.main([])
+
+    class NoNetwork:
+        def get(self, url): raise AssertionError("darf nichts abrufen")
+    monkeypatch.setattr(run, "PoliteSession", NoNetwork)
+    assert run.main(["eigene"]) == 0
+    products = json.loads((tmp_path / "products.json").read_text())
+    assert len(products) == 4
+    assert json.loads((tmp_path / "flyers.json").read_text())

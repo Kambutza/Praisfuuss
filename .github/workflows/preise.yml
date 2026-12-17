@@ -5,7 +5,7 @@ on:
     - cron: "30 5 * * *"   # täglich ca. 6:30 Uhr Luxemburger Zeit
   workflow_dispatch:        # manuell starten: Tab "Actions" -> "Run workflow"
   push:
-    paths: ["scraper/**", "config/**", "tests/**"]
+    paths: ["scraper/**", "tests/**"]
 
 permissions:
   contents: write

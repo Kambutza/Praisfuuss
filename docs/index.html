@@ -75,8 +75,21 @@
         <button type="submit" class="primary">Speichern</button>
         <button type="button" id="closeEntry" class="ghost">Schließen</button>
       </span>
-      <p class="hint">Gespeichert wird sofort auf diesem Handy. Damit die Preise dauerhaft auf der Seite stehen (auch auf anderen Geräten), tippe danach auf „Dauerhaft auf GitHub speichern“ und dort auf „Commit changes“.
-        <button type="button" id="exportOwn" class="linkbtn">Alle meine Preise auf GitHub speichern ↗</button></p>
+      <details class="gh-setup">
+        <summary>⚙️ Automatisch auf GitHub speichern</summary>
+        <p class="hint">Dann landen deine Preise ohne weiteren Klick im Repo und stehen nach ein paar Minuten für alle Geräte auf der Seite. Einmalig einrichten:</p>
+        <ol class="hint">
+          <li>Auf GitHub <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">einen neuen Schlüssel erstellen ↗</a> (Fine-grained token).</li>
+          <li>Name z. B. „Praisfuuss Handy“, Ablauf z. B. 1 Jahr.</li>
+          <li>Repository access: <b>Only select repositories</b> → nur <b>Praisfuuss</b>.</li>
+          <li>Permissions → Repository → <b>Contents: Read and write</b>. Sonst nichts.</li>
+          <li>„Generate token“, den Schlüssel kopieren und hier einfügen:</li>
+        </ol>
+        <span class="row"><input id="ghKey" type="password" placeholder="github_pat_…" autocomplete="off"><button type="button" id="saveKey">Speichern</button></span>
+        <p id="ghState" class="hint"></p>
+        <p class="hint">Der Schlüssel bleibt nur auf diesem Gerät gespeichert und kann nur dieses eine Repo ändern. Feld leer lassen und „Speichern“ drücken löscht ihn.
+          <button type="button" id="exportOwn" class="linkbtn">Ohne Schlüssel: alle meine Preise über GitHub speichern ↗</button></p>
+      </details>
     </form>
   </dialog>
 
