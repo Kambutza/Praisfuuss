@@ -146,3 +146,22 @@ main { padding-bottom: 80px; }
 .gh-setup summary { cursor: pointer; font-size: 14px; }
 .gh-setup ol { padding-left: 18px; margin: 4px 0 8px; }
 .gh-setup a { color: var(--accent); }
+
+/* selbst erfasste Preise und Angebote */
+:root { --own: #7c3aed; --own-bg: #f5f0ff; }
+@media (prefers-color-scheme: dark) { :root { --own: #b794f6; --own-bg: #221a33; } }
+.item.own { background: var(--own-bg); border-color: var(--own); border-left-width: 4px; }
+.item .own-tag { color: var(--own); font-size: 12px; font-weight: 600; margin-top: 2px; }
+.item .own-tag .edit { border: 1px solid var(--own); background: transparent; color: var(--own); border-radius: 6px; font: inherit; font-size: 11px; padding: 1px 6px; margin-left: 4px; cursor: pointer; }
+.item .promo.offer { font-weight: 600; }
+.item .expired { color: var(--muted); font-size: 12px; font-style: italic; }
+.unit-live .offer, .entry .offer-label { color: var(--promo); }
+.suggest { margin: -6px 0 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.suggest button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 6px 8px; white-space: normal; }
+.suggest button:last-child { border-bottom: 0; }
+.suggest img, .suggest .noimg { width: 40px; height: 40px; object-fit: contain; background: #fff; border-radius: 6px; flex: none; }
+.suggest .noimg { background: var(--line); }
+.suggest b { display: block; font-size: 14px; }
+.suggest small { display: block; color: var(--muted); font-size: 12px; }
+.legend { font-size: 12px; color: var(--muted); }
+.legend .own-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--own-bg); border: 2px solid var(--own); vertical-align: -1px; }

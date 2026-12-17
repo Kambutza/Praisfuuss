@@ -78,3 +78,28 @@ def test_only_own_prices_keeps_shop_data(tmp_path, monkeypatch):
     products = json.loads((tmp_path / "products.json").read_text())
     assert len(products) == 4
     assert json.loads((tmp_path / "flyers.json").read_text())
+
+
+def test_own_prices_offer_and_regular(tmp_path, monkeypatch):
+    (tmp_path / "config" / "preise").mkdir(parents=True)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "OWN_PRICES", tmp_path / "config" / "eigene_preise.csv")
+    head = "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean,standardpreis,angebotspreis,gueltig_bis,bild,match\n"
+    (tmp_path / "config" / "preise" / "a.csv").write_text(head +
+        '"cactus_lu","Coca-Cola","Coca-Cola","1,49","1,5 l","","2026-12-17","eigen:1","","1,99","1,49","2026-12-24","https://x/cola.png",""\n'
+        '"cactus_lu","Lait","","0,99","1 l","","2026-12-17","eigen:2","","","0,99","2026-12-24","",""\n'
+        '"aldi_lu","Beurre","","2,49","250 g","","2026-12-17","eigen:3","","","","","",""\n', encoding="utf-8")
+    # alte Datei ohne neue Spalten
+    (tmp_path / "config" / "eigene_preise.csv").write_text(
+        "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\ncactus_lu,Pain,,2,,,17.12.2026,,\n", encoding="utf-8")
+
+    during = {p.name: p for p in run.own_prices("2026-12-20")}
+    cola = during["Coca-Cola"]
+    assert (cola.price, cola.old_price, cola.promo) == (1.49, 1.99, "Angebot bis 24.12.2026")
+    assert (cola.unit_price, cola.base_unit, cola.image) == (0.99, "l", "https://x/cola.png")
+    assert during["Beurre"].price == 2.49 and during["Beurre"].unit_price == 9.96
+    assert during["Pain"].price == 2 and during["Pain"].entered == "2026-12-17"
+
+    after = {p.name: p for p in run.own_prices("2026-12-25")}
+    assert after["Coca-Cola"].price == 1.99 and after["Coca-Cola"].old_price is None and after["Coca-Cola"].promo == ""
+    assert "Lait" not in after  # abgelaufenes Angebot ohne Standardpreis

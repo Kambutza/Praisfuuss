@@ -34,6 +34,11 @@ class Product:
     country: str = ""
     ean: str = ""  # Barcode, falls bekannt
     match: str = ""  # gleicher Artikel in anderen Ländern, z. B. "aldi:7079"
+    # nur bei selbst erfassten Preisen:
+    regular_price: float | None = None  # Standardpreis
+    offer_price: float | None = None  # Angebotspreis
+    valid_until: str = ""  # Angebot gültig bis (JJJJ-MM-TT)
+    entered: str = ""  # erfasst am (JJJJ-MM-TT)
     id: str = field(default="")
 
     def __post_init__(self) -> None:

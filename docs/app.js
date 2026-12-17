@@ -100,7 +100,9 @@ async function init() {
     load("data/meta.json", {}), load("data/flyers.json", []),
   ]);
   products = [];
-  [...p, ...loadOwn()].forEach(addProduct);
+  migrateOwn();
+  const own = loadOwn(), mine = new Set(own.map((x) => x.url));
+  [...p.filter((x) => !mine.has(x.url)), ...own].forEach(addProduct); // auf diesem Handy Geändertes gilt
   VOCAB = [...new Set(products.flatMap((x) => x._s.split(/[^a-z0-9]+/)).filter((w) => w.length >= 4 && !/\d/.test(w)))];
   VOCAB_SET = new Set(VOCAB);
   priceHistory = h;
@@ -154,16 +156,50 @@ function renderShopBar() {
   }).join("") + `<div class="shop-row"><button class="country" data-all="on">alle an</button><button class="country" data-all="off">alle aus</button></div>`;
 }
 
-function addProduct(x) {
-  const i = products.length;
+const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const deDate = (iso) => iso ? iso.split("-").reverse().join(".") : "";
+const isOwn = (p) => String(p.url || "").startsWith("eigen:");
+
+/** Selbst erfasste Preise: Angebotspreis gilt bis „gültig bis“, danach wieder der Standardpreis. */
+function applyOffer(x) {
+  if (!isOwn(x)) return x;
+  const p = { ...x };
+  p.entered ||= (String(p.promo || "").match(/(\d{2})\.(\d{2})\.(\d{4})/) || []).slice(1).reverse().join("-");
+  if (p.regular_price == null && p.offer_price == null) p.regular_price = p.price; // alte Einträge
+  p.promo = ""; p.old_price = undefined; p._offer = false; p._expired = false; p._note = "";
+  const valid = p.offer_price != null && (!p.valid_until || p.valid_until >= todayISO());
+  if (valid) {
+    p.price = p.offer_price; p._offer = true;
+    if (p.regular_price > p.offer_price) p.old_price = p.regular_price;
+    p.promo = p.valid_until ? `Angebot bis ${deDate(p.valid_until)}` : "Angebot";
+  } else if (p.regular_price != null) {
+    p.price = p.regular_price;
+    if (p.offer_price != null) p._note = `Angebot bis ${deDate(p.valid_until)} abgelaufen, wieder Standardpreis`;
+  } else p._expired = true; // abgelaufenes Angebot ohne Standardpreis: ausblenden
+  const q = parseQty(p.sales_unit || "");
+  if (q && q.amount && p.sales_unit) { p.unit_price = Math.round(p.price / q.amount * 100) / 100; p.base_unit = q.unit; }
+  return p;
+}
+
+function makeProd(x, i) {
+  x = applyOffer(x);
   const nameSet = concepts(x.name), nameC = [...nameSet];
   const country = countryOf(x);
-  const prod = { ...x, _i: i, _c: nameSet, _country: country, // Marke zählt separat (Bonus)
+  return { ...x, _i: i, _c: nameSet, _country: country, _own: isOwn(x), // Marke zählt separat (Bonus)
     _h: country === "DE" ? nameC[nameC.length - 1] : nameC[0], // Hauptwort: deutsch hinten, französisch vorne
     _s: " " + norm([x.name, x.brand, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " ") };
-  products.push(prod);
-  for (const c of prod._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(i); }
+}
+
+function indexProd(prod) {
+  if (prod._expired) return;
+  for (const c of prod._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(prod._i); }
   if (byId.m) byId.m.set(prod.id, prod);
+}
+
+function addProduct(x) {
+  const prod = makeProd(x, products.length);
+  products.push(prod);
+  indexProd(prod);
   return prod;
 }
 
@@ -173,7 +209,7 @@ function update() {
   const words = $("q").value.trim().split(/\s+/).filter(Boolean).map(variants);
   const promo = $("onlyPromo").checked;
   current = products.filter((p) =>
-    activeShops.has(p.shop) && words.every((vs) => vs.some((v) => hit(p, v))) &&
+    !p._expired && activeShops.has(p.shop) && words.every((vs) => vs.some((v) => hit(p, v))) &&
     (!promo || p.old_price || p.promo));
   const by = {
     unit: (a, b) => (a.unit_price ?? Infinity) - (b.unit_price ?? Infinity) || a.price - b.price,
@@ -221,7 +257,9 @@ function itemHTML(p, extra = "") {
         <div class="shop">${esc(shopLabel(p.shop))}</div>
         <div class="name">${esc(p.name)}</div>
         <div class="brand">${esc([p.brand, p.sales_unit].filter(Boolean).join(" · "))}</div>
-        ${p.promo ? `<div class="promo">${esc(p.promo)}</div>` : ""}
+        ${p.promo ? `<div class="promo${p._offer ? " offer" : ""}">${p._offer ? "🏷️ " : ""}${esc(p.promo)}</div>` : ""}
+        ${p._note ? `<div class="expired">${esc(p._note)}</div>` : ""}
+        ${p._own ? `<div class="own-tag">✍️ selbst erfasst${p.entered ? " am " + deDate(p.entered) : ""}${p.regular_price != null && p._offer && !p.old_price ? ` · Standardpreis ${eur(p.regular_price)}` : ""} <button class="edit" data-pid="${p._i}" title="Preis ändern">✏️ ändern</button></div>` : ""}
         ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}${extra}
       </div>
       <div class="price">
@@ -234,11 +272,12 @@ function itemHTML(p, extra = "") {
 
 function render() {
   const q = $("q").value.trim();
-  $("status").textContent = !products.length
+  $("status").innerHTML = !products.length
     ? "Noch keine Daten. Die GitHub Action sammelt die Preise einmal täglich."
-    : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${q}“` : ""} · Antippen zeigt dasselbe Produkt in den anderen Ländern`;
+    : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${esc(q)}“` : ""} · Antippen zeigt dasselbe Produkt in den anderen Ländern` +
+      (current.some((p) => p._own) ? ` · <span class="legend"><span class="own-dot"></span> lila = selbst erfasst, die anderen sammelt der Bot täglich</span>` : "");
   $("results").innerHTML = current.slice(0, shown).map((p, i) =>
-    `<li class="item" data-i="${i}" style="--c:${shopColor(p.shop)}">${itemHTML(p)}</li>`).join("");
+    `<li class="item${p._own ? " own" : ""}" data-i="${i}" style="--c:${shopColor(p.shop)}">${itemHTML(p)}</li>`).join("");
   $("more").hidden = current.length <= shown;
 }
 
@@ -293,7 +332,7 @@ function toggleDetail(e) {
       ${sim.length ? `<ul class="cmp">${sim.map(({ q, s }) => {
         const diff = (val(q) - mine) / mine;
         const tag = Math.abs(diff) < 0.005 ? "gleicher Preis" : `${diff > 0 ? "+" : "−"}${Math.abs(diff * 100).toFixed(0)} % ${mine === p.unit_price ? "pro " + p.base_unit : ""}`;
-        return `<li class="item small" style="--c:${shopColor(q.shop)}">${itemHTML(q,
+        return `<li class="item small${q._own ? " own" : ""}" style="--c:${shopColor(q.shop)}">${itemHTML(q,
           `<div class="rel ${diff < 0 ? "cheaper" : ""}">${s >= 2 ? "gleiche Artikelnummer · " : s < 0.6 ? "ähnlich · " : ""}${tag} gegenüber ${esc(FLAG[p._country] || "")}</div>
            ${q.url.startsWith("http") ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">beim Händler ↗</a>` : ""}`)}</li>`;
       }).join("")}</ul>` : `<p>Kein passendes Produkt in den anderen Ländern gefunden.</p>`}
@@ -499,6 +538,8 @@ function initList() {
     }
   });
   $("results").addEventListener("click", (e) => {
+    const ed = e.target.closest(".edit");
+    if (ed) { e.stopPropagation(); const p = products[+ed.dataset.pid]; if (p) editOwn(p); return; }
     const b = e.target.closest(".basket"); if (!b) return;
     e.stopPropagation();
     const p = products[+b.dataset.pid]; if (p) addToBasket(p);
@@ -525,6 +566,23 @@ const OWN_SHOPS = { cactus_lu: "Cactus", delhaize_lu: "Delhaize", lidl_lu: "Lidl
 Object.entries(OWN_SHOPS).forEach(([k, v]) => SHOPS[k] = SHOPS[k] || v);
 const loadOwn = () => { try { return JSON.parse(localStorage.getItem(OWN_KEY)) || []; } catch { return []; } };
 
+/** Einmalig: Cactus-Preise, die bis 17.12.2026 erfasst wurden, sind Angebote bis 24.12.2026 (Prospektwoche). */
+function migrateOwn() {
+  if (localStorage.getItem("praisfuuss-umstellung-1")) return;
+  const own = loadOwn();
+  own.forEach((x) => {
+    const d = x.entered || (String(x.promo || "").match(/(\d{2})\.(\d{2})\.(\d{4})/) || []).slice(1).reverse().join("-");
+    if (x.regular_price == null && x.offer_price == null) {
+      x.entered = d;
+      if (x.shop === "cactus_lu" && d && d <= "2026-12-17") { x.offer_price = x.price; x.valid_until = "2026-12-24"; }
+      else x.regular_price = x.price;
+      x.synced = false; // mit den neuen Angaben noch einmal auf GitHub sichern
+    }
+  });
+  localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  localStorage.setItem("praisfuuss-umstellung-1", "1");
+}
+
 /** "500 g", "6 x 1 l", "1,5kg", "75 cl", "10 Stück" -> Menge in kg / l / Stück. */
 function parseQty(t) {
   const m = norm(t).replace(",", ".").match(/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(kg|g|l|cl|ml|stuck|stk|st|pieces?|pce|x)?\b/);
@@ -534,46 +592,112 @@ function parseQty(t) {
   return { amount: n / f[1], unit: f[0] };
 }
 
+const UNTIL_KEY = "praisfuuss-gueltig-bis"; // je Laden zuletzt eingetragenes „gültig bis“
+const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const num = (v) => { const n = parseFloat(String(v || "").replace(",", ".")); return n > 0 ? n : undefined; };
+const fmtNum = (n) => n == null ? "" : String(n).replace(".", ",");
+
+/** Zuletzt für diesen Laden eingetragenes „gültig bis“ vorschlagen (z. B. Cactus-Prospekt gilt eine Woche). */
+function prefillUntil(f) {
+  let m = {}; try { m = JSON.parse(localStorage.getItem(UNTIL_KEY)) || {}; } catch {}
+  const d = m[f.shop.value];
+  f.until.value = d && d >= todayISO() ? d : "";
+}
+
 function openEntry(prefill = {}) {
   const d = $("entry");
   const f = d.querySelector("form");
   f.reset();
+  delete f.dataset.edit; delete f.dataset.image; delete f.dataset.match;
   const last = localStorage.getItem("praisfuuss-letzter-laden");
   if (last) f.shop.value = last;
-  Object.entries(prefill).forEach(([k, v]) => f[k] && (f[k].value = v));
+  prefillUntil(f);
+  Object.entries(prefill).forEach(([k, v]) => f[k] && (f[k].value = v ?? ""));
+  $("entry").querySelector("h2").textContent = prefill.name ? "Preis ändern" : "Preis im Laden erfassen";
   $("entryMsg").textContent = "";
+  $("suggest").hidden = true;
+  f.dispatchEvent(new Event("input"));
   d.showModal();
+}
+
+/** Eigenen Preis zum Ändern öffnen (z. B. Angebot verlängern oder Standardpreis nachtragen). */
+function editOwn(p) {
+  openEntry({ shop: p.shop, ean: p.ean, name: p.name, brand: p.brand, qty: p.sales_unit,
+    regular: fmtNum(p.regular_price), offer: fmtNum(p.offer_price), until: p.offer_price != null ? p.valid_until || "" : "" });
+  const f = $("entry").querySelector("form");
+  f.dataset.edit = p.url;
+  if (p.image) f.dataset.image = p.image;
+  if (p.match) f.dataset.match = p.match;
 }
 
 function saveEntry(e) {
   e.preventDefault();
   const f = e.target;
-  const price = parseFloat(f.price.value.replace(",", "."));
-  if (!f.name.value.trim() || !(price > 0)) { $("entryMsg").textContent = "Bitte Produkt und Preis eintragen."; return; }
-  const q = parseQty(f.qty.value);
-  const today = new Date().toISOString().slice(0, 10);
+  const regular = num(f.regular.value), offer = num(f.offer.value);
+  if (!f.name.value.trim() || !(regular || offer)) { $("entryMsg").textContent = "Bitte Produkt und einen Preis (Standard- oder Angebotspreis) eintragen."; return; }
+  if (f.until.value && !offer) { $("entryMsg").textContent = "„Gültig bis“ gehört zum Angebotspreis: bitte den Angebotspreis eintragen."; return; }
+  const today = todayISO();
   const shop = f.shop.value;
+  const url = f.dataset.edit || "eigen:" + Date.now();
   const x = {
-    id: "own-" + Date.now(), shop, country: shop.split("_").pop().toUpperCase(),
-    name: f.name.value.trim(), brand: f.brand.value.trim(), price, sales_unit: f.qty.value.trim(),
-    unit_price: q && q.amount ? Math.round(price / q.amount * 100) / 100 : undefined, base_unit: q ? q.unit : undefined,
-    ean: f.ean.value.trim(), promo: "selbst erfasst " + today.split("-").reverse().join("."), url: "eigen:" + Date.now(),
+    id: "own-" + url.slice(6), shop, country: shop.split("_").pop().toUpperCase(),
+    name: f.name.value.trim(), brand: f.brand.value.trim(), sales_unit: f.qty.value.trim(),
+    price: offer || regular, regular_price: regular, offer_price: offer, valid_until: offer ? f.until.value || undefined : undefined,
+    entered: today, ean: f.ean.value.trim(), image: f.dataset.image, match: f.dataset.match, url,
   };
-  const own = loadOwn(); own.push(x); localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  const own = loadOwn().filter((o) => o.url !== url); own.push(x); localStorage.setItem(OWN_KEY, JSON.stringify(own));
   localStorage.setItem("praisfuuss-letzter-laden", shop);
-  addProduct(x);
+  if (offer && x.valid_until) {
+    let m = {}; try { m = JSON.parse(localStorage.getItem(UNTIL_KEY)) || {}; } catch {}
+    m[shop] = x.valid_until; localStorage.setItem(UNTIL_KEY, JSON.stringify(m));
+  }
+  const old = products.find((p) => p.url === url);
+  if (old) { const prod = makeProd(x, old._i); products[old._i] = prod; indexProd(prod); } else addProduct(x);
   activeShops.add(shop); // neuer Laden soll sofort sichtbar sein
   VOCAB_SET.add(norm(x.name));
   $("q").value = x.name; // gleich anzeigen
   renderShopBar(); shown = PAGE; update(); renderList();
+  const done = f.dataset.edit ? "Geändert ✓" : "Gespeichert ✓";
   if (localStorage.getItem(GH_KEY)) {
-    $("entryMsg").textContent = "Gespeichert ✓ – wird auf GitHub gespeichert …";
-    syncOwn().then((n) => { $("entryMsg").textContent = `Gespeichert ✓ und auf GitHub gesichert${n > 1 ? ` (${n} Preise)` : ""}. In ein paar Minuten steht er für alle Geräte auf der Seite.`; })
-      .catch((err) => { $("entryMsg").textContent = `Auf diesem Handy gespeichert ✓. GitHub ging nicht (${err.message}), wird beim nächsten Mal erneut versucht.`; });
+    $("entryMsg").textContent = done + " – wird auf GitHub gespeichert …";
+    syncOwn().then((n) => { $("entryMsg").textContent = `${done} und auf GitHub gesichert${n > 1 ? ` (${n} Preise)` : ""}. In ein paar Minuten steht er für alle Geräte auf der Seite.`; })
+      .catch((err) => { $("entryMsg").textContent = `${done} auf diesem Handy. GitHub ging nicht (${err.message}), wird beim nächsten Mal erneut versucht.`; });
   } else {
-    $("entryMsg").innerHTML = `Gespeichert ✓ (auf diesem Handy). <a href="${githubLink([x])}" target="_blank" rel="noopener">Auf GitHub speichern ↗</a> · Tipp: unten „Automatisch auf GitHub speichern“ einrichten.`;
+    $("entryMsg").innerHTML = `${done} (auf diesem Handy). <a href="${githubLink([x])}" target="_blank" rel="noopener">Auf GitHub speichern ↗</a> · Tipp: unten „Automatisch auf GitHub speichern“ einrichten.`;
   }
-  f.name.value = ""; f.brand.value = ""; f.price.value = ""; f.qty.value = ""; f.ean.value = "";
+  ["name", "brand", "regular", "offer", "qty", "ean"].forEach((k) => (f[k].value = ""));
+  delete f.dataset.edit; delete f.dataset.image; delete f.dataset.match;
+  $("entry").querySelector("h2").textContent = "Preis im Laden erfassen";
+  f.dispatchEvent(new Event("input"));
+}
+
+/** Beim Tippen vorhandene Produkte vorschlagen; Auswahl übernimmt Name, Marke, Menge, Bild. */
+function suggestProducts(f) {
+  const box = $("suggest");
+  const words = norm(f.name.value).split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length || words.join("").length < 3) { box.hidden = true; return; }
+  const shop = f.shop.value, seen = new Set(), list = [];
+  const cands = products.filter((p) => !p._expired && words.every((w) => p._s.includes(" " + w) || (w.length >= 4 && p._s.includes(w))));
+  const whole = (p) => words.filter((w) => new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(p._s)).length;
+  cands.sort((a, b) => (b.shop === shop) - (a.shop === shop) || whole(b) - whole(a) || !!b.image - !!a.image || a.name.length - b.name.length);
+  for (const p of cands) {
+    const k = norm(p.name + "|" + (p.sales_unit || "")); if (seen.has(k)) continue;
+    seen.add(k); list.push(p); if (list.length >= 6) break;
+  }
+  suggestProducts.list = list;
+  box.hidden = !list.length;
+  box.innerHTML = list.map((p, i) => `<button type="button" data-s="${i}">${p.image ? `<img src="${esc(p.image)}" alt="">` : `<span class="noimg"></span>`}
+    <span><b>${esc(p.name)}</b><small>${esc([p.brand, p.sales_unit].filter(Boolean).join(" · "))}</small><small>${esc(shopLabel(p.shop))} · ${eur(p.price)}</small></span></button>`).join("");
+}
+
+function pickSuggestion(f, p) {
+  f.name.value = p.name; f.brand.value = p.brand || ""; f.qty.value = p.sales_unit || "";
+  if (p.ean && !f.ean.value) f.ean.value = p.ean;
+  if (p.image) f.dataset.image = p.image; else delete f.dataset.image;
+  if (p.match) f.dataset.match = p.match; else delete f.dataset.match;
+  $("suggest").hidden = true;
+  f.dispatchEvent(new Event("input"));
+  f.regular.focus();
 }
 
 /** Link auf GitHub, der eine CSV-Datei mit den Preisen vorbereitet: dort nur noch "Commit" drücken. */
@@ -582,10 +706,10 @@ const ghRepo = () => ({ owner: location.hostname.split(".")[0], repo: location.p
 
 function toCSV(rows) {
   const csvq = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\n" + rows.map((x) =>
-    [x.shop, x.name, x.brand, String(x.price).replace(".", ","), x.sales_unit,
-     x.unit_price ? `${String(x.unit_price).replace(".", ",")} € je 1 ${x.base_unit === "Stück" ? "Stück" : x.base_unit}` : "",
-     (x.promo || "").replace(/\D+/g, "").replace(/(\d{2})(\d{2})(\d{4})/, "$3-$2-$1"), "", x.ean].map(csvq).join(",")).join("\n") + "\n";
+  return "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean,standardpreis,angebotspreis,gueltig_bis,bild,match\n" + rows.map((x) =>
+    [x.shop, x.name, x.brand, fmtNum(x.offer_price ?? x.regular_price ?? x.price), x.sales_unit, "",
+     x.entered || "", x.url, x.ean, fmtNum(x.regular_price), fmtNum(x.offer_price), x.valid_until || "",
+     x.image || "", x.match || ""].map(csvq).join(",")).join("\n") + "\n";
 }
 
 const newFileName = () => `config/preise/${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}-${Math.random().toString(36).slice(2, 6)}.csv`;
@@ -656,11 +780,20 @@ function initEntry() {
   $("openEntry").addEventListener("click", () => openEntry());
   const f = $("entry").querySelector("form");
   const live = () => {
-    const price = parseFloat(f.price.value.replace(",", ".")), q = parseQty(f.qty.value);
-    $("unitLive").textContent = price > 0 && q && q.amount && f.qty.value.trim()
-      ? `= ${eur(price / q.amount)} pro ${q.unit === "Stück" ? "Stück" : q.unit}${q.unit === "kg" ? ` · ${eur(price / q.amount / 10)} pro 100 g` : q.unit === "l" ? ` · ${eur(price / q.amount / 10)} pro 100 ml` : ""}` : "";
+    const q = parseQty(f.qty.value), ok = q && q.amount && f.qty.value.trim();
+    const per = (price) => `${eur(price / q.amount)} / ${q.unit}${q.unit === "kg" ? ` (${eur(price / q.amount / 10)} / 100 g)` : q.unit === "l" ? ` (${eur(price / q.amount / 10)} / 100 ml)` : ""}`;
+    const r = num(f.regular.value), o = num(f.offer.value);
+    $("unitLive").innerHTML = ok ? [r && `Standard: ${per(r)}`, o && `<span class="offer">Angebot: ${per(o)}</span>`].filter(Boolean).join("<br>") : "";
+    $("untilInfo").textContent = o ? (f.until.value ? `Nach dem ${deDate(f.until.value)} gilt ${r ? "wieder der Standardpreis " + eur(r) : "das Angebot nicht mehr (Standardpreis eintragen, sonst wird es ausgeblendet)"}.` : "Ohne Datum gilt das Angebot, bis du es änderst.") : "";
   };
-  f.price.addEventListener("input", live); f.qty.addEventListener("input", live);
+  f.addEventListener("input", live);
+  f.name.addEventListener("input", () => { delete f.dataset.image; delete f.dataset.match; $("entryMsg").textContent = ""; suggestProducts(f); });
+  f.name.addEventListener("focus", () => suggestProducts(f));
+  $("suggest").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-s]"); if (b) pickSuggestion(f, suggestProducts.list[+b.dataset.s]);
+  });
+  f.shop.addEventListener("change", () => { prefillUntil(f); suggestProducts(f); });
+  $("plus7").addEventListener("click", () => { f.until.value = addDays(todayISO(), 7); live(); });
   $("entry").querySelector("form").addEventListener("submit", saveEntry);
   $("scanBtn").addEventListener("click", scanBarcode);
   $("closeEntry").addEventListener("click", () => { $("scanVideo").hidden = true; $("entry").close(); });

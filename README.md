@@ -48,6 +48,12 @@ cactus_lu,Beurre doux,Luxlait,"2,49",250 g,"1 kg = 9,96",2026-12-17,
 
 Nach dem Speichern startet die Action automatisch und die Preise erscheinen auf der Seite.
 
+Optional gibt es die Spalten `standardpreis`, `angebotspreis` und `gueltig_bis` (z. B. `2026-12-24`):
+bis zu diesem Tag gilt der Angebotspreis, danach wieder der Standardpreis. Ein abgelaufenes Angebot
+ohne Standardpreis wird ausgeblendet. Einfacher geht es auf der Webseite mit „📷 Preis erfassen“:
+dort schlägt sie beim Tippen vorhandene Produkte vor (mit Bild), und „+7 Tage“ setzt das Ende der Angebotswoche.
+Selbst erfasste Preise erscheinen lila mit dem Erfassungsdatum.
+
 ## Lokal ausprobieren
 
 ```bash

@@ -63,12 +63,21 @@
         <span class="row"><input name="ean" inputmode="numeric" placeholder="optional"><button type="button" id="scanBtn">📷 Scannen</button></span>
       </label>
       <video id="scanVideo" playsinline muted hidden></video>
-      <label>Produkt <input name="name" placeholder="z. B. Lait demi-écrémé" required></label>
-      <label>Marke <input name="brand" placeholder="optional, z. B. Luxlait"></label>
+      <label>Produkt <input name="name" placeholder="z. B. Coca-Cola, Lait demi-écrémé" required autocomplete="off"></label>
+      <div id="suggest" class="suggest" hidden></div>
       <span class="row">
-        <label>Preis € <input name="price" inputmode="decimal" placeholder="1,29" required></label>
-        <label>Menge <input name="qty" placeholder="z. B. 500 g, 1 l, 6 x 1 l"></label>
+        <label>Marke <input name="brand" placeholder="optional"></label>
+        <label>Menge <input name="qty" placeholder="500 g, 1 l, 6 x 1,5 l"></label>
       </span>
+      <span class="row">
+        <label>Standardpreis € <input name="regular" inputmode="decimal" placeholder="normaler Preis"></label>
+        <label class="offer-label">Angebotspreis € <input name="offer" inputmode="decimal" placeholder="optional"></label>
+      </span>
+      <span class="row">
+        <label>Angebot gültig bis <input name="until" type="date"></label>
+        <button type="button" id="plus7">+7 Tage</button>
+      </span>
+      <p id="untilInfo" class="hint"></p>
       <p id="unitLive" class="unit-live"></p>
       <p id="entryMsg" class="hint"></p>
       <span class="row">

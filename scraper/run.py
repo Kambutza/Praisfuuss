@@ -6,6 +6,7 @@ Aufruf:  python -m scraper.run            (alle Shops)
 from __future__ import annotations
 
 import csv
+import re
 import datetime as dt
 import json
 import logging
@@ -48,34 +49,59 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
-def own_prices() -> list[Product]:
+def _iso_date(text: str) -> str:
+    """"17.12.2026" oder "2026-12-17" -> "2026-12-17"."""
+    text = (text or "").strip()
+    m = re.match(r"(\d{1,2})\.(\d{1,2})\.(\d{4})$", text)
+    return f"{m[3]}-{int(m[2]):02d}-{int(m[1]):02d}" if m else text
+
+
+def own_prices(today: str | None = None) -> list[Product]:
     """Selbst eingetragene Preise: config/eigene_preise.csv und config/preise/*.csv
-    (die Dateien legt der Knopf „Auf GitHub speichern“ auf der Webseite an)."""
+    (die Dateien legt die Webseite an). Ein Angebotspreis gilt bis „gueltig_bis“,
+    danach wieder der Standardpreis; ein abgelaufenes Angebot ohne Standardpreis fällt weg."""
+    today = today or dt.date.today().isoformat()
     files = [OWN_PRICES] if OWN_PRICES.exists() else []
     files += sorted((ROOT / "config" / "preise").glob("*.csv"))
     out = []
     for path in files:
         with path.open(encoding="utf-8") as f:
             for row in csv.DictReader(r for r in f if not r.startswith("#")):
-                price = parse_price(row.get("preis"))
-                if not row.get("produkt") or not row.get("shop") or price is None:
+                row = {k: (v or "").strip() for k, v in row.items() if k}
+                regular = parse_price(row.get("standardpreis"))
+                offer = parse_price(row.get("angebotspreis"))
+                until = _iso_date(row.get("gueltig_bis", ""))
+                if regular is None and offer is None:
+                    regular = parse_price(row.get("preis"))  # alte Dateien: nur "preis"
+                if not row.get("produkt") or not row.get("shop") or (regular is None and offer is None):
                     continue
-                unit_price, base_unit = parse_unit_price(row.get("grundpreis"))
-                if unit_price is None:
-                    unit_price, base_unit = unit_from_quantity(price, row.get("menge"))
-                shop = row["shop"].strip()
+                offer_valid = offer is not None and (not until or until >= today)
+                price = offer if offer_valid else regular
+                if price is None:
+                    continue  # Angebot abgelaufen, kein Standardpreis bekannt
+                unit_price, base_unit = unit_from_quantity(price, row.get("menge"))
+                if unit_price is None and price == parse_price(row.get("preis")):
+                    unit_price, base_unit = parse_unit_price(row.get("grundpreis"))
+                shop = row["shop"]
                 out.append(Product(
                     shop=shop,
                     country=shop.rsplit("_", 1)[-1].upper(),
-                    name=row["produkt"].strip(),
-                    brand=(row.get("marke") or "").strip(),
+                    name=row["produkt"],
+                    brand=row.get("marke", ""),
                     price=price,
-                    sales_unit=(row.get("menge") or "").strip(),
+                    old_price=regular if offer_valid and regular and regular > price else None,
+                    sales_unit=row.get("menge", ""),
                     unit_price=unit_price,
-                    base_unit=base_unit,
-                    url=(row.get("link") or "").strip() or f"eigen:{shop}:{row['produkt'].strip()}",
-                    promo="selbst erfasst " + (row.get("datum") or "").strip(),
-                    ean=(row.get("ean") or "").strip(),
+                    base_unit=base_unit or "",
+                    url=row.get("link") or f"eigen:{shop}:{row['produkt']}",
+                    promo=(f"Angebot bis {until[8:10]}.{until[5:7]}.{until[:4]}" if until else "Angebot") if offer_valid else "",
+                    image=row.get("bild", ""),
+                    ean=row.get("ean", ""),
+                    match=row.get("match", ""),
+                    regular_price=regular,
+                    offer_price=offer,
+                    valid_until=until if offer is not None else "",
+                    entered=_iso_date(row.get("datum", "")),
                 ))
     # bei mehreren Einträgen zum selben Produkt gilt der neueste (Dateien sind nach Datum sortiert)
     return list({p.url: p for p in out}.values())
