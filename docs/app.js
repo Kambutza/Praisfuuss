@@ -140,7 +140,7 @@ async function init() {
       const f = foldedCountries(); f.has(b.dataset.fold) ? f.delete(b.dataset.fold) : f.add(b.dataset.fold);
       localStorage.setItem(FOLD_KEY, JSON.stringify([...f])); renderShopBar(); return;
     }
-    const all = [...new Set(products.map((x) => x.shop))];
+    const all = [...new Set([...products.map((x) => x.shop), ...Object.keys(SHOPS)])];
     if (b.dataset.all) all.forEach((s) => b.dataset.all === "on" ? activeShops.add(s) : activeShops.delete(s));
     else if (b.dataset.country) {
       const inC = all.filter((s) => countryOf({ shop: s }) === b.dataset.country);
@@ -170,7 +170,8 @@ const foldedCountries = () => { const v = localStorage.getItem(FOLD_KEY); return
 function renderShopBar() {
   const counts = {};
   products.forEach((x) => counts[x.shop] = (counts[x.shop] || 0) + 1);
-  const all = Object.keys(counts);
+  // alle bekannten Geschäfte zeigen, auch ohne Online-Preise (Cactus, Delhaize LU …)
+  const all = [...new Set([...Object.keys(counts), ...Object.keys(SHOPS)])];
   if (!activeShops.size && !renderShopBar.done) {
     let hidden = [];
     try { hidden = JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []; } catch {}
@@ -184,7 +185,7 @@ function renderShopBar() {
     return `<div class="shop-row country-row${folded ? " folded" : ""}${on ? "" : " off"}">
       <span class="country-head"><button class="fold" data-fold="${c}" aria-expanded="${!folded}" title="Ein-/Ausklappen">${folded ? "▸" : "▾"} ${COUNTRIES[c]} <small>${shops.length} ${shops.length === 1 ? "Geschäft" : "Geschäfte"}</small></button>
       <button class="switch" data-country="${c}" aria-pressed="${on > 0}" title="Ganzes Land ein/aus"><span class="knob"></span>${on === shops.length ? "an" : on ? `${on}/${shops.length}` : "aus"}</button></span>
-      <span class="country-shops">${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s].toLocaleString("de-DE")}</small></button>`).join("")}</span></div>`;
+      <span class="country-shops">${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s] ? counts[s].toLocaleString("de-DE") : FLYER_SHOPS.has(s) ? "Prospekt" : "0"}</small></button>`).join("")}</span></div>`;
   }).join("") + `<div class="shop-row all-row"><button class="country" data-all="on">alle an</button> · <button class="country" data-all="off">alle aus</button></div>`;
 }
 
@@ -408,6 +409,7 @@ function sparkline(h) {
 }
 
 let flyerData = [];
+const FLYER_SHOPS = new Set(["cactus_lu", "lidl_lu", "delhaize_lu"]);
 
 /** Suche im Text der Prospekte (Delhaize LU): zeigt, auf welcher Seite ein Produkt steht. */
 function renderFlyerHits(words) {
