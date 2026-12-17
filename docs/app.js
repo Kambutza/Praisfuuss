@@ -207,7 +207,7 @@ function addProduct(x) {
 const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
 
 function update() {
-  const words = $("q").value.trim().split(/\s+/).filter(Boolean).map(variants);
+  const words = $("q").value.trim().split(/[\s\-–/]+/).filter(Boolean).map(variants);
   const promo = $("onlyPromo").checked;
   current = products.filter((p) =>
     !p._expired && activeShops.has(p.shop) && words.every((vs) => vs.some((v) => hit(p, v))) &&
@@ -834,32 +834,128 @@ async function syncOwn() {
   return pending.length;
 }
 
-async function scanBarcode() {
-  const out = $("entry").querySelector("[name=ean]");
-  if (!("BarcodeDetector" in window)) { $("entryMsg").textContent = "Dieser Browser kann keine Barcodes lesen (z. B. Safari). Bitte die Nummer unter dem Strichcode abtippen."; out.focus(); return; }
-  const video = $("scanVideo");
+// ---- Barcode-Scanner (iPhone und Android) -----------------------------------
+// Nutzt die eingebaute Barcode-Erkennung, wo es sie gibt (Chrome auf Android),
+// sonst die Bibliothek ZXing (läuft überall, auch in Safari auf dem iPhone).
+let zxingLoad;
+const loadZXing = () => zxingLoad ||= new Promise((ok, fail) => {
+  const sc = document.createElement("script"); sc.src = "vendor/zxing.min.js";
+  sc.onload = () => ok(window.ZXing); sc.onerror = () => { zxingLoad = null; fail(new Error("Scanner konnte nicht geladen werden")); };
+  document.head.appendChild(sc);
+});
+
+async function nativeDetector() {
+  if (!("BarcodeDetector" in window)) return null;
+  try {
+    const f = await BarcodeDetector.getSupportedFormats();
+    if (!f.includes("ean_13")) return null;
+    const det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+    return (video) => det.detect(video).then((c) => c[0]?.rawValue || null);
+  } catch { return null; }
+}
+
+async function zxingDetector() {
+  const Z = await loadZXing();
+  const reader = new Z.MultiFormatReader();
+  const hints = new Map();
+  hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E]);
+  hints.set(Z.DecodeHintType.TRY_HARDER, true);
+  reader.setHints(hints);
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+  return async (video) => {
+    const w = video.videoWidth, h = video.videoHeight; if (!w) return null;
+    // mittlerer Streifen genügt (dort ist die rote Linie) und geht schneller
+    const cw = Math.min(w, 960), ch = Math.round(cw * 0.5), sw = w, sh = Math.round(w * 0.5);
+    canvas.width = cw; canvas.height = ch;
+    ctx.drawImage(video, 0, Math.max(0, (h - sh) / 2), sw, Math.min(sh, h), 0, 0, cw, ch);
+    try { return reader.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText(); }
+    catch { return null; } finally { reader.reset(); }
+  };
+}
+
+/** Öffnet die Kamera und liefert den ersten Barcode (oder null bei Abbruch). */
+async function scanCode() {
+  const d = $("scanner"), video = $("scanVideo"), msg = $("scanMsg");
+  if (!navigator.mediaDevices?.getUserMedia) { alertScan("Dieser Browser erlaubt keine Kamera. Öffne die Seite in Safari oder Chrome (nicht in einer App wie Instagram/Facebook)."); return null; }
+  msg.textContent = "Kamera wird gestartet …";
+  d.showModal();
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-  } catch { $("entryMsg").textContent = "Kamera nicht erlaubt."; return; }
-  video.hidden = false; video.srcObject = stream; await video.play();
-  const det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
-  const stop = () => { stream.getTracks().forEach((t) => t.stop()); video.hidden = true; };
-  const t0 = Date.now();
-  while (Date.now() - t0 < 20000 && !video.hidden) {
-    try {
-      const codes = await det.detect(video);
-      if (codes.length) {
-        out.value = codes[0].rawValue; stop();
-        const known = products.find((x) => x.ean && x.ean === out.value);
-        if (known) { const f = $("entry").querySelector("form"); f.name.value ||= known.name; f.brand.value ||= known.brand || ""; f.qty.value ||= known.sales_unit || ""; }
-        $("entryMsg").textContent = known ? "Erkannt: " + known.name : "Barcode gelesen.";
-        return;
-      }
-    } catch {}
-    await new Promise((r) => setTimeout(r, 250));
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    msg.textContent = e.name === "NotAllowedError" ? "Kamera nicht erlaubt. Bitte in den Einstellungen des Browsers die Kamera für diese Seite erlauben." : "Kamera nicht verfügbar (" + e.name + ").";
+    return null;
   }
-  stop(); $("entryMsg").textContent = "Kein Barcode erkannt. Bitte abtippen.";
+  let done = false;
+  const stop = () => { done = true; stream.getTracks().forEach((t) => t.stop()); video.srcObject = null; };
+  try {
+    video.srcObject = stream; video.setAttribute("playsinline", ""); video.muted = true;
+    await video.play();
+    msg.textContent = "Barcode in die rote Linie halten …";
+    const detect = (await nativeDetector()) || (await zxingDetector());
+    return await new Promise((resolve) => {
+      $("scanCancel").onclick = () => { stop(); d.close(); resolve(null); };
+      d.oncancel = () => { stop(); resolve(null); };
+      const tick = async () => {
+        if (done) return;
+        const code = await detect(video).catch(() => null);
+        if (code && /^\d{8,14}$/.test(code)) { navigator.vibrate?.(80); stop(); d.close(); resolve(code); return; }
+        setTimeout(tick, 120);
+      };
+      tick();
+    });
+  } catch (e) { stop(); msg.textContent = e.message; return null; }
+}
+function alertScan(text) { $("scanMsg").textContent = text; $("scanner").showModal(); $("scanCancel").onclick = () => $("scanner").close(); }
+
+/** Produktdaten zu einem Barcode: zuerst in unseren Daten, sonst bei Open Food Facts (freie Datenbank). */
+async function lookupEAN(ean) {
+  const known = products.find((x) => x.ean && x.ean.replace(/^0+/, "") === ean.replace(/^0+/, "") && !x._expired);
+  if (known) return { name: known.name, brand: known.brand, qty: known.sales_unit, image: known.image, match: known.match, source: "" };
+  try {
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${ean}.json?fields=product_name,product_name_fr,product_name_de,generic_name,brands,quantity,image_front_small_url`);
+    const j = await r.json();
+    if (j.status !== 1 || !j.product) return null;
+    const p = j.product;
+    const name = p.product_name_fr || p.product_name || p.product_name_de || p.generic_name;
+    if (!name) return null;
+    return { name, brand: (p.brands || "").split(",")[0].trim(), qty: p.quantity || "", image: p.image_front_small_url || "", source: "Open Food Facts" };
+  } catch { return null; }
+}
+
+async function scanBarcode() {
+  const f = $("entry").querySelector("form");
+  const code = await scanCode(); if (!code) return;
+  f.ean.value = code;
+  $("entryMsg").textContent = `Barcode ${code} gelesen, suche Produkt …`;
+  const info = await lookupEAN(code);
+  if (info) {
+    f.name.value ||= info.name; f.brand.value ||= info.brand || ""; f.qty.value ||= info.qty || "";
+    if (info.image) f.dataset.image = info.image;
+    if (info.match) f.dataset.match = info.match;
+    f.dispatchEvent(new Event("input"));
+  }
+  $("entryMsg").textContent = info ? `Erkannt: ${info.name}${info.source ? ` (aus ${info.source})` : ""}. Jetzt nur noch den Preis eintragen.` : `Barcode ${code} gelesen. Das Produkt kenne ich noch nicht, bitte den Namen eintippen.`;
+  (info ? f.regular : f.name).focus();
+}
+
+/** Scan-Knopf in der Suche: Produkt per Barcode finden. */
+async function scanSearch() {
+  const code = await scanCode(); if (!code) return;
+  $("status").textContent = `Barcode ${code} gelesen, suche …`;
+  const info = await lookupEAN(code);
+  if (!info) {
+    $("status").innerHTML = `Barcode ${esc(code)}: Produkt unbekannt. <button type="button" class="linkbtn" id="scanToEntry">Preis dafür erfassen</button>`;
+    $("scanToEntry").onclick = () => openEntry({ ean: code });
+    return;
+  }
+  // erst den ganzen Namen versuchen, dann ohne Marke, dann das erste Wort
+  const brandWords = new Set(norm(info.brand).split(/\W+/).filter(Boolean));
+  const noBrand = info.name.split(/\s+/).filter((w) => !brandWords.has(norm(w))).join(" ");
+  const tries = [info.name, noBrand, noBrand.split(/\s+/).slice(0, 2).join(" "), noBrand.split(/\s+/)[0]].filter(Boolean);
+  for (const t of tries) { $("q").value = t; shown = PAGE; update(); if (current.length) break; }
+  $("status").innerHTML += ` · 📷 ${esc(info.name)}${info.brand ? ` (${esc(info.brand)})` : ""} <button type="button" class="linkbtn" id="scanToEntry">Preis dafür erfassen</button>`;
+  $("scanToEntry").onclick = () => { openEntry({ ean: code, name: info.name, brand: info.brand, qty: info.qty }); const f = $("entry").querySelector("form"); if (info.image) f.dataset.image = info.image; };
 }
 
 function initEntry() {
@@ -885,7 +981,8 @@ function initEntry() {
   $("plus7").addEventListener("click", () => { f.until.value = addDays(todayISO(), 7); live(); });
   $("entry").querySelector("form").addEventListener("submit", saveEntry);
   $("scanBtn").addEventListener("click", scanBarcode);
-  $("closeEntry").addEventListener("click", () => { $("scanVideo").hidden = true; $("entry").close(); });
+  $("closeEntry").addEventListener("click", () => $("entry").close());
+  $("scanSearch").addEventListener("click", scanSearch);
   const keyInput = $("ghKey");
   const showKeyState = () => { $("ghState").textContent = localStorage.getItem(GH_KEY) ? "✓ eingerichtet: Preise werden automatisch auf GitHub gespeichert." : "Noch nicht eingerichtet."; };
   showKeyState();
@@ -905,5 +1002,26 @@ function initEntry() {
   });
 }
 
+// ---- Web-App: auf den Home-Bildschirm, funktioniert auch ohne Netz --------
+function initApp() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const hint = $("installHint");
+  if (standalone || localStorage.getItem("praisfuuss-app-hinweis")) return;
+  const close = `<button type="button" class="linkbtn" id="hideInstall">ausblenden</button>`;
+  const later = () => $("hideInstall").onclick = () => { hint.hidden = true; localStorage.setItem("praisfuuss-app-hinweis", "1"); };
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    hint.hidden = false;
+    hint.innerHTML = `📲 Als App: in Safari unten auf <b>Teilen</b> ⬆️ tippen, dann <b>„Zum Home-Bildschirm“</b>. ${close}`; later();
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    hint.hidden = false;
+    hint.innerHTML = `<button type="button" class="linkbtn" id="doInstall">📲 Als App installieren</button> · ${close}`; later();
+    $("doInstall").onclick = async () => { e.prompt(); await e.userChoice.catch(() => {}); hint.hidden = true; };
+  });
+}
+
+initApp();
 initEntry();
 init();

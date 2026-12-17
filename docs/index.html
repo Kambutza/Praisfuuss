@@ -6,6 +6,11 @@
   <title>Praisfuuss – Preisvergleich</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Praisfuuss">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="theme-color" content="#E8731A">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -13,8 +18,10 @@
   <header>
     <h1><img src="icon.svg" alt="" class="logo">Praisfuuss</h1>
     <p class="sub">Supermärkte in Luxemburg, Deutschland, Frankreich und Belgien, täglich aktualisiert. Suche auf Deutsch oder Französisch.</p>
+    <p id="installHint" class="install-hint" hidden></p>
     <div class="search">
-      <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, beurre, kaffee" autocomplete="off" autofocus>
+      <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, beurre, kaffee" autocomplete="off">
+      <button type="button" id="scanSearch" class="scan-btn" title="Barcode scannen" aria-label="Barcode scannen">📷</button>
     </div>
   </header>
 
@@ -65,7 +72,6 @@
       <label>Barcode (EAN)
         <span class="row"><input name="ean" inputmode="numeric" placeholder="optional"><button type="button" id="scanBtn">📷 Scannen</button></span>
       </label>
-      <video id="scanVideo" playsinline muted hidden></video>
       <label>Produkt <input name="name" placeholder="z. B. Coca-Cola, Lait demi-écrémé" required autocomplete="off"></label>
       <div id="suggest" class="suggest" hidden></div>
       <span class="row">
@@ -103,6 +109,12 @@
           <button type="button" id="exportOwn" class="linkbtn">Ohne Schlüssel: alle meine Preise über GitHub speichern ↗</button></p>
       </details>
     </form>
+  </dialog>
+
+  <dialog id="scanner" class="scanner">
+    <div class="scan-view"><video id="scanVideo" playsinline muted autoplay></video><div class="scan-line"></div></div>
+    <p id="scanMsg"></p>
+    <button type="button" id="scanCancel">Abbrechen</button>
   </dialog>
 
   <footer id="meta"></footer>
