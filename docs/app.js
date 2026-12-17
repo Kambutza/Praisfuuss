@@ -131,6 +131,7 @@ async function init() {
   const params = new URLSearchParams(location.search);
   if (params.get("q")) $("q").value = params.get("q");
   if (params.get("meine")) $("onlyMine").checked = true;
+  $("mineBtn").addEventListener("click", () => { $("onlyMine").checked = !$("onlyMine").checked; shown = PAGE; update(); ($("onlyMine").checked ? $("status").scrollIntoView({ behavior: "smooth" }) : window.scrollTo({ top: 0, behavior: "smooth" })); });
   ["q", "sort", "onlyPromo", "onlyMine"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; update(); }));
   $("shops").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
@@ -233,7 +234,10 @@ function update() {
   current = products.filter((p) =>
     !p._expired && (mine ? p._own : activeShops.has(p.shop)) && words.every((vs) => vs.some((v) => hit(p, v))) &&
     (!promo || p.old_price || p.promo));
-  $("mineCount").textContent = `(${products.filter((p) => p._own && !p._expired).length})`;
+  const nMine = products.filter((p) => p._own && !p._expired).length;
+  $("mineCount").textContent = `(${nMine})`;
+  $("mineBadge").textContent = nMine || "";
+  $("mineBtn").setAttribute("aria-pressed", mine);
   const by = {
     unit: (a, b) => (a.unit_price ?? Infinity) - (b.unit_price ?? Infinity) || a.price - b.price,
     price: (a, b) => a.price - b.price,
@@ -299,7 +303,7 @@ function render() {
   const q = $("q").value.trim();
   $("status").innerHTML = !products.length
     ? "Noch keine Daten. Die GitHub Action sammelt die Preise einmal täglich."
-    : $("onlyMine").checked ? `✍️ ${current.length} selbst erfasste ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${esc(q)}“` : ""}, neueste zuerst · Link zum Merken: <a href="?meine=1">Meine Produkte</a> · <button type="button" class="linkbtn" id="mineOff">alle Produkte zeigen</button>` + (current.length ? "" : " · Noch nichts erfasst: unten rechts „📷 Preis erfassen“.")
+    : $("onlyMine").checked ? `✍️ ${current.length} selbst ${current.length === 1 ? "erfasstes Produkt" : "erfasste Produkte"}${q ? ` für „${esc(q)}“` : ""}, neueste zuerst · Link zum Merken: <a href="?meine=1">Meine Produkte</a> · <button type="button" class="linkbtn" id="mineOff">alle Produkte zeigen</button>` + (current.length ? "" : " · Noch nichts erfasst: unten rechts „📷 Preis erfassen“.")
     : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${esc(q)}“` : ""} · Antippen zeigt dasselbe Produkt in den anderen Ländern` +
       (current.some((p) => p._own) ? ` · <span class="legend"><span class="own-dot"></span> lila = selbst erfasst, die anderen sammelt der Bot täglich</span>` : "");
   $("results").innerHTML = current.slice(0, shown).map((p, i) =>

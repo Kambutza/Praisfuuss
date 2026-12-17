@@ -218,3 +218,8 @@ main { padding-bottom: 80px; }
 .radar tr.cheap td b { color: var(--good); }
 .radar tr.own td:first-child { border-left: 3px solid var(--own); padding-left: 6px; }
 .radar-box { scroll-margin-top: 150px; }
+
+.mine-btn { position: relative; }
+.mine-btn[aria-pressed="true"] { background: var(--own-bg); border-color: var(--own); }
+.mine-btn span:not(:empty) { position: absolute; top: -6px; right: -6px; background: var(--own); color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 4px; }
+#status { scroll-margin-top: 140px; }
