@@ -12,9 +12,10 @@
 <body>
   <header>
     <h1><img src="icon.svg" alt="" class="logo">Praisfuuss</h1>
-    <p class="sub">ALDI Luxemburg, NORMA und eigene Preise, täglich aktualisiert</p>
+    <p class="sub">Supermärkte in Luxemburg, Deutschland, Frankreich und Belgien, täglich aktualisiert. Suche auf Deutsch oder Französisch.</p>
     <div class="search">
-      <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, butter, kaffee" autocomplete="off" autofocus>
+      <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, beurre, kaffee" autocomplete="off" autofocus>
+      <button id="addQuery" class="add" type="button" title="Suchbegriff auf die Einkaufsliste">+ Liste</button>
     </div>
     <div class="controls">
       <div id="shops" class="chips" role="group" aria-label="Shops"></div>
@@ -31,19 +32,30 @@
   </header>
 
   <main>
+    <details id="liste" class="liste">
+      <summary>🧺 Einkaufsliste <span id="listCount"></span> mit Gesamtpreis je Shop und Land</summary>
+      <form id="listForm" class="list-form">
+        <input id="listInput" type="text" placeholder="Zutat hinzufügen, z. B. nudeln" autocomplete="off">
+        <button type="submit">Hinzufügen</button>
+        <button type="button" id="clearList" class="ghost">Liste leeren</button>
+      </form>
+      <div id="listTable"></div>
+    </details>
+
     <section id="summary" class="summary" hidden></section>
     <p id="status" class="status">Lade Preise …</p>
     <ul id="results" class="results"></ul>
     <button id="more" class="more" hidden>Mehr anzeigen</button>
 
     <section class="flyers">
-      <h2>Cactus-Prospekte</h2>
-      <p class="hint">Cactus veröffentlicht keine Online-Preise, nur Blätter-Prospekte. Preise daraus kannst du in <code>config/eigene_preise.csv</code> eintragen.</p>
+      <h2>Prospekte</h2>
+      <p class="hint">Cactus, Lidl Luxemburg und Delhaize Luxemburg veröffentlichen keine Online-Preise, nur Blätter-Prospekte. Preise daraus kannst du in <code>config/eigene_preise.csv</code> eintragen.</p>
       <div id="flyers" class="flyer-row"></div>
     </section>
   </main>
 
   <footer id="meta"></footer>
+  <script src="synonyme.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

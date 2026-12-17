@@ -1,4 +1,6 @@
 import json
+
+import pytest
 from pathlib import Path
 
 from scraper import run
@@ -22,6 +24,15 @@ class FakeResp:
 class FakeSession:
     def get(self, url):
         return FakeResp((FIX / PAGES[url]).read_text(encoding="utf-8"))
+
+
+ONLY = {"aldi_lu", "norma_de"}
+
+
+@pytest.fixture(autouse=True)
+def few_shops(monkeypatch):
+    monkeypatch.setattr(run, "SHOPS", {k: v for k, v in run.SHOPS.items() if k in ONLY})
+    monkeypatch.setattr(run, "FLYERS", {"cactus_lu": run.FLYERS["cactus_lu"]})
 
 
 def test_run_end_to_end(tmp_path, monkeypatch):

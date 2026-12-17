@@ -1,15 +1,57 @@
 "use strict";
 
-const SHOP_NAMES = { aldi_lu: "ALDI LU", norma_de: "NORMA DE", dm_de: "dm DE", cactus_lu: "Cactus LU" };
+const SHOPS = {
+  aldi_lu: "ALDI", aldi_be: "ALDI", auchan_lu: "Auchan", delhaize_be: "Delhaize", delhaize_lu: "Delhaize",
+  lidl_de: "Lidl", lidl_fr: "Lidl", lidl_lu: "Lidl", norma_de: "NORMA", cactus_lu: "Cactus", dm_de: "dm",
+};
+const COUNTRIES = { LU: "🇱🇺 Luxemburg", DE: "🇩🇪 Deutschland", FR: "🇫🇷 Frankreich", BE: "🇧🇪 Belgien" };
+const FLAG = { LU: "🇱🇺", DE: "🇩🇪", FR: "🇫🇷", BE: "🇧🇪" };
 const PAGE = 60;
+const STOP = new Set("de du des la le les et au aux en a d l un une avec sans pour par sur und mit ohne fur für der die das von im in am zum zur ca env x".split(" "));
 const $ = (id) => document.getElementById(id);
 const eur = (n) => n == null ? "" : n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
-const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const norm = (s) => (s || "").toLowerCase().replace(/ß/g, "ss").replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const shopName = (s) => SHOP_NAMES[s] || s;
-const shopColor = (s) => `var(--${SHOP_NAMES[s] ? s : "other"})`;
+const countryOf = (p) => p.country || (p.shop.split("_")[1] || "").toUpperCase();
+const shopLabel = (s) => `${FLAG[(s.split("_")[1] || "").toUpperCase()] || ""} ${SHOPS[s] || s}`.trim();
+const shopColor = (s) => `var(--${s.split("_")[0]}, var(--other))`;
 
+// ---- Deutsch/Französisch-Wörterbuch ---------------------------------------
+const GROUPS = (window.SYNONYME || "").trim().split("\n").map((l) => l.split(",").map((w) => norm(w.trim())).filter(Boolean)).filter((g) => g.length);
+const TERMS = GROUPS.flatMap((g, i) => g.map((t) => ({ t, i }))).sort((a, b) => b.t.length - a.t.length);
+const WORD_TO_GROUP = new Map(TERMS.map(({ t, i }) => [t, i]));
+const PREFIX_TERMS = TERMS.filter(({ t }) => !/[ ']/.test(t) && t.length >= 5);
+
+/** Begriffe eines Produkts: Wörterbuch-Gruppen (sprachunabhängig) + übrige Wörter. */
+function concepts(text) {
+  let t = " " + norm(text).replace(/[^a-z0-9' ]+/g, " ") + " ";
+  const out = new Set();
+  for (const { t: term, i } of TERMS) {
+    if (/[ ']/.test(term) && (t.includes(" " + term + " ") || t.includes(" " + term + "s "))) {
+      out.add("#" + i); t = t.replaceAll(" " + term, " ");
+    }
+  }
+  for (const w of t.split(/[\s']+/)) {
+    if (!w || STOP.has(w) || /\d/.test(w)) continue;
+    let g = WORD_TO_GROUP.get(w);
+    if (g == null && w.length > 4) g = WORD_TO_GROUP.get(w.replace(/(en|n|s|e)$/, ""));
+    if (g == null) for (const { t: term, i } of PREFIX_TERMS) if (w.startsWith(term) || w.endsWith(term)) { g = i; break; }
+    if (g != null) out.add("#" + g);
+    else if (w.length >= 3) out.add(w);
+  }
+  return out;
+}
+
+/** Suchwort -> alle Schreibweisen in beiden Sprachen. */
+function variants(word) {
+  const w = norm(word), set = new Set([w]);
+  for (const g of GROUPS) if (g.some((t) => t === w || (w.length >= 4 && !t.includes(" ") && (t.startsWith(w) || w.startsWith(t))))) g.forEach((t) => set.add(t));
+  return [...set];
+}
+
+// ---- Daten -----------------------------------------------------------------
 let products = [], priceHistory = {}, activeShops = new Set(), shown = PAGE, current = [];
+const index = new Map();
 
 async function load(path, fallback) {
   try { const r = await fetch(path, { cache: "no-cache" }); return r.ok ? await r.json() : fallback; }
@@ -21,12 +63,18 @@ async function init() {
     load("data/products.json", []), load("data/history.json", {}),
     load("data/meta.json", {}), load("data/flyers.json", []),
   ]);
-  products = p.map((x) => ({ ...x, _s: norm([x.name, x.brand, x.category, x.sales_unit].join(" ")) }));
+  products = p.map((x, i) => ({
+    ...x, _i: i, _c: concepts([x.brand, x.name].join(" ")), _country: countryOf(x),
+    _s: " " + norm([x.name, x.brand, x.category, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " "),
+  }));
+  for (const x of products) for (const c of x._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(x._i); }
   priceHistory = h;
-  const shops = [...new Set(products.map((x) => x.shop))].sort();
+
+  const shops = [...new Set(products.map((x) => x.shop))]
+    .sort((a, b) => countryOf({ shop: a }).localeCompare(countryOf({ shop: b })) || a.localeCompare(b));
   shops.forEach((s) => activeShops.add(s));
   $("shops").innerHTML = shops.map((s) =>
-    `<button class="chip" aria-pressed="true" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(shopName(s))}</button>`).join("");
+    `<button class="chip" aria-pressed="true" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(shopLabel(s))}</button>`).join("");
   renderFlyers(flyers);
   renderMeta(meta);
 
@@ -43,87 +91,143 @@ async function init() {
   $("more").addEventListener("click", () => { shown += PAGE; render(); });
   $("results").addEventListener("click", toggleDetail);
   update();
+  initList();
 }
 
+/** Trifft ein Suchwort? Kurze Wörter nur am Wortanfang (sonst findet „lait“ auch „Luxlait“). */
+const hit = (p, v) => v.length >= 5 ? p._s.includes(v) : p._s.includes(" " + v);
+
+const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
+
 function update() {
-  const words = norm($("q").value).split(/\s+/).filter(Boolean);
+  const words = $("q").value.trim().split(/\s+/).filter(Boolean).map(variants);
   const promo = $("onlyPromo").checked;
-  const sort = $("sort").value;
   current = products.filter((p) =>
-    activeShops.has(p.shop) && words.every((w) => p._s.includes(w)) &&
+    activeShops.has(p.shop) && words.every((vs) => vs.some((v) => hit(p, v))) &&
     (!promo || p.old_price || p.promo));
   const by = {
     unit: (a, b) => (a.unit_price ?? Infinity) - (b.unit_price ?? Infinity) || a.price - b.price,
     price: (a, b) => a.price - b.price,
     saving: (a, b) => saving(b) - saving(a),
     name: (a, b) => a.name.localeCompare(b.name, "de"),
-  }[sort];
+  }[$("sort").value];
   current.sort(by);
   const u = new URL(location); words.length ? u.searchParams.set("q", $("q").value) : u.searchParams.delete("q");
   window.history.replaceState(null, "", u);
-  renderSummary(words.length > 0);
+  renderSummary(words);
   render();
 }
 
-const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
-
-function renderSummary(active) {
+function renderSummary(words) {
   const el = $("summary");
-  if (!active || !current.length) { el.hidden = true; return; }
-  // günstigster Grundpreis pro Shop, getrennt nach Einheit (kg / l / Stück)
+  if (!words.length || !current.length) { el.hidden = true; return; }
+  // günstigster Grundpreis je Land (häufigste Einheit der Treffer)
+  const units = {};
+  current.forEach((p) => p.base_unit && (units[p.base_unit] = (units[p.base_unit] || 0) + 1));
+  const unit = Object.entries(units).sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!unit) { el.hidden = true; return; }
   const best = {};
   for (const p of current) {
-    if (p.unit_price == null) continue;
-    const k = p.shop + "|" + p.base_unit;
-    if (!best[k] || p.unit_price < best[k].unit_price) best[k] = p;
+    if (p.base_unit !== unit || p.unit_price == null) continue;
+    if (!best[p._country] || p.unit_price < best[p._country].unit_price) best[p._country] = p;
   }
-  const list = Object.values(best).sort((a, b) => a.base_unit.localeCompare(b.base_unit) || a.unit_price - b.unit_price);
-  if (!list.length) { el.hidden = true; return; }
+  const top = Object.values(best).sort((a, b) => a.unit_price - b.unit_price)[0];
+  const all = [...new Set(words.flat())];
   el.hidden = false;
-  el.innerHTML = list.slice(0, 6).map((p) =>
-    `<div class="best" style="--c:${shopColor(p.shop)}"><small>Günstigster bei ${esc(shopName(p.shop))}</small>
-      <b>${eur(p.unit_price)} / ${esc(p.base_unit)}</b><small>${esc(p.name)} ${esc(p.sales_unit || "")}</small></div>`).join("");
+  el.innerHTML = `<div class="sum-head">Günstigster Preis je Land, pro ${esc(unit)}</div><div class="sum-grid">` +
+    Object.keys(COUNTRIES).map((c) => {
+      const p = best[c];
+      return p ? `<div class="best${p === top ? " top" : ""}" style="--c:${shopColor(p.shop)}"><small>${COUNTRIES[c]} · ${esc(SHOPS[p.shop] || p.shop)}</small>
+        <b>${eur(p.unit_price)} / ${esc(unit)}</b><small>${esc(p.name)} ${esc(p.sales_unit || "")} · ${eur(p.price)}</small></div>`
+        : `<div class="best none"><small>${COUNTRIES[c]}</small><b>–</b><small>kein Treffer</small></div>`;
+    }).join("") + `</div>` +
+    (all.length > words.length ? `<p class="hint">Sucht auch nach: ${esc(all.join(", "))}</p>` : "");
 }
 
-function render() {
-  const words = $("q").value.trim();
-  $("status").textContent = !products.length
-    ? "Noch keine Daten. Die GitHub Action sammelt die Preise einmal täglich."
-    : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${words ? ` für „${words}“` : ""}`;
-  const minUnit = Math.min(...current.map((p) => p.unit_price ?? Infinity));
-  $("results").innerHTML = current.slice(0, shown).map((p, i) => {
-    const low = p.min_price != null && p.price <= p.min_price;
-    const cheapest = words && p.unit_price != null && p.unit_price === minUnit;
-    return `<li class="item${cheapest ? " cheapest" : ""}" data-i="${i}" style="--c:${shopColor(p.shop)}">
-      ${p.image ? `<img loading="lazy" src="${esc(p.image)}" alt="">` : `<div class="noimg"></div>`}
+function itemHTML(p, extra = "") {
+  const low = p.min_price != null && p.price <= p.min_price;
+  return `${p.image ? `<img loading="lazy" src="${esc(p.image)}" alt="">` : `<div class="noimg"></div>`}
       <div>
-        <div class="shop">${esc(shopName(p.shop))}</div>
+        <div class="shop">${esc(shopLabel(p.shop))}</div>
         <div class="name">${esc(p.name)}</div>
         <div class="brand">${esc([p.brand, p.sales_unit].filter(Boolean).join(" · "))}</div>
         ${p.promo ? `<div class="promo">${esc(p.promo)}</div>` : ""}
-        ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}
+        ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}${extra}
       </div>
       <div class="price">
         ${p.old_price ? `<s>${eur(p.old_price)}</s>` : ""}
         <b>${eur(p.price)}</b>
         ${p.unit_price != null ? `<span class="up">${eur(p.unit_price)} / ${esc(p.base_unit)}</span>` : ""}
-      </div>
-    </li>`;
-  }).join("");
+      </div>`;
+}
+
+function render() {
+  const q = $("q").value.trim();
+  $("status").textContent = !products.length
+    ? "Noch keine Daten. Die GitHub Action sammelt die Preise einmal täglich."
+    : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${q}“` : ""} · Antippen zeigt dasselbe Produkt in den anderen Ländern`;
+  $("results").innerHTML = current.slice(0, shown).map((p, i) =>
+    `<li class="item" data-i="${i}" style="--c:${shopColor(p.shop)}">${itemHTML(p)}</li>`).join("");
   $("more").hidden = current.length <= shown;
+}
+
+/** Ähnlichkeit zweier Produkte: Wörterbuch-Begriffe (Butter = Beurre) zählen am meisten. */
+function similarity(a, b) {
+  const jac = (x, y) => { if (!x.length && !y.length) return 0; const ys = new Set(y); const n = x.filter((t) => ys.has(t)).length; return n / (x.length + y.length - n); };
+  const ga = [...a].filter((t) => t[0] === "#"), gb = [...b].filter((t) => t[0] === "#");
+  const wa = [...a].filter((t) => t[0] !== "#"), wb = [...b].filter((t) => t[0] !== "#");
+  if (!ga.length || !gb.length) return jac(wa, wb);
+  return 0.8 * jac(ga, gb) + 0.2 * jac(wa, wb);
+}
+
+/** Gleiches oder ähnliches Produkt in den anderen Ländern finden. */
+function similar(p) {
+  const scores = new Map();
+  for (const c of p._c) for (const i of index.get(c) || []) scores.set(i, (scores.get(i) || 0) + 1);
+  const res = [];
+  for (const [i, shared] of scores) {
+    const q = products[i];
+    if (q === p || q._country === p._country) continue;
+    if (p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
+    let s = similarity(p._c, q._c);
+    if (p.match && p.match === q.match) s = 2; // gleiche Artikelnummer (ALDI LU/BE)
+    if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
+    if (s >= 0.5) res.push({ q, s });
+  }
+  // je Land das ähnlichste Produkt, bei fast gleicher Ähnlichkeit das günstigere
+  const best = {};
+  for (const r of res) {
+    const c = r.q._country, b = best[c];
+    if (!b || r.s > b.s + 0.05 || (Math.abs(r.s - b.s) <= 0.05 && (r.q.unit_price ?? r.q.price) < (b.q.unit_price ?? b.q.price))) best[c] = r;
+  }
+  return Object.values(best).sort((a, b) => (a.q.unit_price ?? a.q.price) - (b.q.unit_price ?? b.q.price));
 }
 
 function toggleDetail(e) {
   if (e.target.closest("a")) return;
-  const li = e.target.closest(".item"); if (!li) return;
+  const li = e.target.closest(".results > .item"); if (!li) return;
+  if (e.target.closest(".detail")) return;
   const open = li.querySelector(".detail");
   if (open) { open.remove(); return; }
   const p = current[+li.dataset.i];
   const h = priceHistory[p.id] || [];
+  const sim = similar(p);
+  const mine = p.unit_price != null && sim.every((r) => r.q.unit_price != null) ? p.unit_price : p.price;
+  const val = (q) => mine === p.unit_price ? q.unit_price : q.price;
   const d = document.createElement("div");
   d.className = "detail";
-  d.innerHTML = `${sparkline(h)}
-    <div>${h.length > 1 ? `Preisverlauf: ${h.map(([t, v]) => `${t.slice(5).split("-").reverse().join(".")}. ${eur(v)}`).join(" → ")}` : "Noch kein Preisverlauf (erst seit heute beobachtet)."}</div>
+  d.innerHTML = `
+    <div class="countries"><b>Dasselbe in anderen Ländern</b>
+      ${sim.length ? `<ul class="cmp">${sim.map(({ q, s }) => {
+        const diff = (val(q) - mine) / mine;
+        const tag = Math.abs(diff) < 0.005 ? "gleicher Preis" : `${diff > 0 ? "+" : "−"}${Math.abs(diff * 100).toFixed(0)} % ${mine === p.unit_price ? "pro " + p.base_unit : ""}`;
+        return `<li class="item small" style="--c:${shopColor(q.shop)}">${itemHTML(q,
+          `<div class="rel ${diff < 0 ? "cheaper" : ""}">${s >= 2 ? "gleiche Artikelnummer · " : s < 0.6 ? "ähnlich · " : ""}${tag} gegenüber ${esc(FLAG[p._country] || "")}</div>
+           ${q.url.startsWith("http") ? `<a href="${esc(q.url)}" target="_blank" rel="noopener">beim Händler ↗</a>` : ""}`)}</li>`;
+      }).join("")}</ul>` : `<p>Kein passendes Produkt in den anderen Ländern gefunden.</p>`}
+    </div>
+    ${sparkline(h)}
+    <div>${h.length > 1 ? `Preisverlauf: ${h.map(([t, v]) => `${t.slice(5).split("-").reverse().join(".")}. ${eur(v)}`).join(" → ")}` : "Noch kein Preisverlauf (erst seit Kurzem beobachtet)."}</div>
     ${p.url.startsWith("http") ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">Zum Produkt beim Händler ↗</a>` : ""}`;
   li.appendChild(d);
 }
@@ -143,19 +247,114 @@ function sparkline(h) {
 }
 
 function renderFlyers(flyers) {
-  $("flyers").innerHTML = flyers.length ? flyers.map((f) =>
+  const extra = [{ shop: "delhaize_lu", title: "Folders", url: "https://www.delhaize.lu/fr/folders" }];
+  $("flyers").innerHTML = [...flyers, ...extra].map((f) =>
     `<a class="flyer" href="${esc(f.url)}" target="_blank" rel="noopener">
-      ${f.image ? `<img loading="lazy" src="${esc(f.image)}" alt="">` : ""}<div>${esc(f.title)}</div></a>`).join("")
-    : `<p class="hint">Noch keine Prospekte geladen.</p>`;
+      ${f.image ? `<img loading="lazy" src="${esc(f.image)}" alt="">` : `<div class="flyer-ph">${esc(SHOPS[f.shop] || "")}</div>`}
+      <div><b>${esc(shopLabel(f.shop))}</b> ${esc(f.title)}</div></a>`).join("");
 }
 
 function renderMeta(meta) {
   if (!meta.updated) { $("meta").textContent = ""; return; }
   const when = new Date(meta.updated).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
   const shops = Object.entries(meta.shops || {}).map(([s, m]) =>
-    m.ok ? `${esc(shopName(s))}: ${m.count != null ? m.count + " Produkte" : esc(m.note || "ok")}`
-         : `<span class="bad">${esc(shopName(s))}: Fehler (${esc(m.error || "")})</span>`).join(" · ");
-  $("meta").innerHTML = `Stand: ${when} · ${shops}<br>Preise ohne Gewähr. Es gelten die Preise im Geschäft. NORMA- und dm-Preise sind deutsche Preise.`;
+    m.ok ? `${esc(shopLabel(s))}: ${m.count != null ? m.count.toLocaleString("de-DE") + " Produkte" : esc(m.note || "ok")}`
+         : `<span class="bad">${esc(shopLabel(s))}: Fehler (${esc(m.error || "")})</span>`).join(" · ");
+  $("meta").innerHTML = `Stand: ${when} · ${shops}<br>Preise ohne Gewähr. Es gelten die Preise im Geschäft. „Dasselbe in anderen Ländern“ wird automatisch über Namen (Deutsch/Französisch) und Marke gefunden und kann danebenliegen.`;
+}
+
+
+// ---- Einkaufsliste (wird nur in diesem Browser gespeichert) ----------------
+const LIST_KEY = "praisfuuss-liste";
+const loadList = () => { try { return JSON.parse(localStorage.getItem(LIST_KEY)) || []; } catch { return []; } };
+const saveList = (l) => localStorage.setItem(LIST_KEY, JSON.stringify(l));
+
+/** Günstigster Treffer für einen Listeneintrag in einem Shop. */
+function cheapestFor(term, shop) {
+  const words = term.split(/\s+/).filter(Boolean).map(variants);
+  let best = null;
+  for (const p of products) {
+    if (p.shop !== shop || !words.every((vs) => vs.some((v) => hit(p, v)))) continue;
+    if (!best || (p.unit_price ?? Infinity) < (best.unit_price ?? Infinity) ||
+        ((p.unit_price ?? Infinity) === (best.unit_price ?? Infinity) && p.price < best.price)) best = p;
+  }
+  return best;
+}
+
+function renderList() {
+  const list = loadList();
+  const el = $("listTable");
+  $("listCount").textContent = list.length ? `(${list.length})` : "";
+  if (!list.length) { el.innerHTML = `<p class="hint">Noch leer. Trag oben Zutaten ein, z. B. „milch“, „butter“, „nudeln“, „tomaten“. Deutsch oder Französisch geht beides.</p>`; return; }
+  const shops = [...new Set(products.map((p) => p.shop))].filter((s) => activeShops.has(s))
+    .sort((a, b) => countryOf({ shop: a }).localeCompare(countryOf({ shop: b })) || a.localeCompare(b));
+  const cells = list.map((it) => shops.map((s) => cheapestFor(it.term, s)));
+  const totals = shops.map((_, j) => {
+    let sum = 0, missing = 0;
+    list.forEach((it, i) => { const p = cells[i][j]; p ? sum += p.price * it.qty : missing++; });
+    return { sum, missing };
+  });
+  const complete = totals.filter((t) => !t.missing).map((t) => t.sum);
+  const bestTotal = complete.length ? Math.min(...complete) : null; // günstigster einzelner Shop
+  // günstigster Mix: pro Zutat der billigste Shop
+  let mix = 0, mixMissing = 0;
+  list.forEach((it, i) => { const ps = cells[i].filter(Boolean); ps.length ? mix += Math.min(...ps.map((p) => p.price)) * it.qty : mixMissing++; });
+  // je Land: jede Zutat beim günstigsten Shop dieses Landes
+  const perCountry = {};
+  for (const c of Object.keys(COUNTRIES)) {
+    let sum = 0, missing = 0; const used = new Set();
+    list.forEach((it, i) => {
+      const ps = cells[i].map((p, j) => p && countryOf({ shop: shops[j] }) === c ? p : null).filter(Boolean);
+      if (!ps.length) { missing++; return; }
+      const b = ps.reduce((x, y) => (y.price < x.price ? y : x));
+      sum += b.price * it.qty; used.add(SHOPS[b.shop]);
+    });
+    if (used.size) perCountry[c] = { sum, missing, shops: [...used] };
+  }
+  const fullCountries = Object.values(perCountry).filter((x) => !x.missing).map((x) => x.sum);
+  const bestCountry = fullCountries.length ? Math.min(...fullCountries) : null;
+  el.innerHTML = `
+    <div class="sum-grid list-sum">${Object.keys(COUNTRIES).map((c) => { const b = perCountry[c];
+      return b ? `<div class="best${!b.missing && b.sum === bestCountry ? " top" : ""}"><small>${COUNTRIES[c]}</small><b>${eur(b.sum)}</b><small>${esc(b.shops.join(" + "))}${b.missing ? ` · ${b.missing} fehlt` : ""}</small></div>`
+               : `<div class="best none"><small>${COUNTRIES[c]}</small><b>–</b><small>nichts gefunden</small></div>`; }).join("")}
+      <div class="best"><small>🧺 Günstigster Mix aus allen Shops</small><b>${eur(mix)}</b><small>${mixMissing ? `${mixMissing} Zutat(en) nirgends gefunden` : "jede Zutat beim billigsten Shop"}</small></div>
+    </div>
+    <div class="table-wrap"><table class="ltable">
+      <thead><tr><th>Zutat</th><th>Menge</th>${shops.map((s) => `<th style="--c:${shopColor(s)}">${esc(shopLabel(s))}</th>`).join("")}<th></th></tr></thead>
+      <tbody>${list.map((it, i) => {
+        const prices = cells[i].filter(Boolean).map((p) => p.price);
+        const min = prices.length ? Math.min(...prices) : null;
+        return `<tr><td>${esc(it.term)}</td>
+          <td><input type="number" min="1" max="99" value="${it.qty}" data-qty="${i}" aria-label="Menge"></td>
+          ${cells[i].map((p) => p ? `<td class="${p.price === min ? "cheap" : ""}" title="${esc(p.name + " " + (p.sales_unit || ""))}"><a href="${esc(p.url)}" target="_blank" rel="noopener">${eur(p.price * it.qty)}</a><small>${esc(p.name)}</small></td>` : `<td class="na">–</td>`).join("")}
+          <td><button class="x" data-del="${i}" aria-label="Entfernen">✕</button></td></tr>`;
+      }).join("")}</tbody>
+      <tfoot><tr><th>Summe</th><th></th>${totals.map((t) => `<th class="${t.sum === bestTotal && !t.missing ? "cheap" : ""}">${eur(t.sum)}${t.missing ? `<small>${t.missing} fehlt</small>` : ""}</th>`).join("")}<th></th></tr></tfoot>
+    </table></div>
+    <p class="hint">Pro Shop wird automatisch das Produkt mit dem günstigsten Grundpreis genommen. Genauer suchen hilft, z. B. „milch 1 l“ oder „beurre doux“.</p>`;
+}
+
+function initList() {
+  const add = (term) => {
+    term = term.trim(); if (!term) return;
+    const list = loadList();
+    const found = list.find((x) => norm(x.term) === norm(term));
+    found ? found.qty++ : list.push({ term, qty: 1 });
+    saveList(list); renderList();
+  };
+  $("listForm").addEventListener("submit", (e) => { e.preventDefault(); add($("listInput").value); $("listInput").value = ""; });
+  $("addQuery").addEventListener("click", () => { add($("q").value); $("liste").open = true; });
+  $("listTable").addEventListener("change", (e) => {
+    const i = e.target.dataset.qty; if (i == null) return;
+    const list = loadList(); list[i].qty = Math.max(1, Math.min(99, +e.target.value || 1)); saveList(list); renderList();
+  });
+  $("listTable").addEventListener("click", (e) => {
+    const i = e.target.dataset.del; if (i == null) return;
+    const list = loadList(); list.splice(+i, 1); saveList(list); renderList();
+  });
+  $("clearList").addEventListener("click", () => { saveList([]); renderList(); });
+  $("shops").addEventListener("click", () => setTimeout(renderList));
+  renderList();
 }
 
 init();

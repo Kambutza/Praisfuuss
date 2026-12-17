@@ -12,7 +12,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import aldi_lu, cactus_lu, norma_de
+from . import aldi, auchan_lu, cactus_lu, delhaize, lidl, norma_de
 from .common import PoliteSession, Product, parse_price, parse_unit_price
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +20,17 @@ DATA = ROOT / "docs" / "data"
 OWN_PRICES = ROOT / "config" / "eigene_preise.csv"
 HISTORY_DAYS = 365
 
-SHOPS = {"aldi_lu": aldi_lu.scrape, "norma_de": norma_de.scrape}
+SHOPS = {
+    "aldi_lu": aldi.scrape_lu,
+    "aldi_be": aldi.scrape_be,
+    "auchan_lu": auchan_lu.scrape,
+    "delhaize_be": delhaize.scrape,
+    "lidl_de": lidl.scrape_de,
+    "lidl_fr": lidl.scrape_fr,
+    "norma_de": norma_de.scrape,
+}
+# Shops ohne Online-Preise: nur aktuelle Prospekte verlinken
+FLYERS = {"cactus_lu": cactus_lu.scrape, "lidl_lu": lidl.scrape_lu_flyers}
 log = logging.getLogger("preisvergleich")
 
 
@@ -89,13 +99,20 @@ def main(only: list[str]) -> int:
             products += kept
             meta["shops"].setdefault(shop, {}).update({"ok": False, "error": str(e)[:200]})
 
-    if not only or "cactus_lu" in only:
+    flyers: list[dict] = []
+    for shop, scrape in FLYERS.items():
+        if only and shop not in only:
+            flyers += [f for f in load_json(DATA / "flyers.json", []) if f.get("shop") == shop]
+            continue
         try:
-            write_json(DATA / "flyers.json", cactus_lu.scrape(session))
-            meta["shops"]["cactus_lu"] = {"ok": True, "updated": today, "note": "nur Prospekte"}
+            found = scrape(session)
+            flyers += found
+            meta["shops"][shop] = {"ok": True, "updated": today, "note": "nur Prospekte", "count_flyers": len(found)}
         except Exception as e:
-            log.error("cactus_lu fehlgeschlagen: %s", e)
-            meta["shops"].setdefault("cactus_lu", {}).update({"ok": False, "error": str(e)[:200]})
+            log.error("%s fehlgeschlagen: %s", shop, e)
+            flyers += [f for f in load_json(DATA / "flyers.json", []) if f.get("shop") == shop]
+            meta["shops"].setdefault(shop, {}).update({"ok": False, "error": str(e)[:200]})
+    write_json(DATA / "flyers.json", flyers)
 
     products += [p.to_dict() for p in own_prices()]
 

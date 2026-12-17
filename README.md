@@ -4,15 +4,24 @@ Ein kostenloser, privater Preisvergleich für Supermärkte in Luxemburg und an d
 Eine GitHub Action sammelt jeden Morgen die Preise, eine kleine Webseite (GitHub Pages)
 zeigt sie zum Suchen und Vergleichen an. Keine API-Schlüssel, keine Kosten.
 
-| Shop | Was gesammelt wird | Quelle |
+| Shop | Land | Was gesammelt wird |
 |---|---|---|
-| **ALDI Luxemburg** | ganzes Online-Sortiment mit Preis, Grundpreis und Aktionen | aldi.lu/produits |
-| **NORMA (DE)** | Wochenangebote mit Preis, Grundpreis und Ersparnis | norma-online.de/de/angebote |
-| **Cactus** | nur Links zu den aktuellen Prospekten (Cactus hat keine Online-Preise) | cactus.lu |
-| **dm, Cactus & Co.** | Preise, die du selbst einträgst | `config/eigene_preise.csv` |
+| **ALDI** | 🇱🇺 LU, 🇧🇪 BE | ganzes Online-Sortiment (gleiche Artikelnummern in beiden Ländern) |
+| **Auchan** | 🇱🇺 LU | ganzer Online-Shop auchan.lu |
+| **Delhaize** | 🇧🇪 BE | ganzer Online-Shop delhaize.be |
+| **Lidl** | 🇩🇪 DE, 🇫🇷 FR | Online-Sortiment „Essen & Trinken“ |
+| **NORMA** | 🇩🇪 DE | Wochenangebote |
+| **Cactus, Lidl LU, Delhaize LU** | 🇱🇺 LU | nur Links zu den Prospekten (keine Online-Preise) |
+| **dm, eigene Preise** | | was du in `config/eigene_preise.csv` einträgst |
 
-Die Webseite zeigt für jede Suche den **günstigsten Grundpreis (€/kg, €/l) pro Shop**,
-markiert Angebote und Tiefstpreise und zeigt beim Antippen eines Produkts den Preisverlauf.
+**Nicht automatisch möglich:** dm sperrt Bots für seine Preis-Schnittstelle (robots.txt),
+Auchan Frankreich zeigt Preise nur nach Wahl eines Marktes und blockt automatische Abrufe.
+
+Die Webseite
+- sucht auf **Deutsch und Französisch** gleichzeitig (butter findet auch beurre, siehe `docs/synonyme.js`),
+- zeigt für jede Suche den **günstigsten Grundpreis (€/kg, €/l) je Land**,
+- zeigt beim Antippen eines Produkts **dasselbe Produkt in den anderen Ländern** und den Preisverlauf,
+- hat eine **Einkaufsliste** mit Gesamtpreis je Shop, je Land und als günstigster Mix (wird nur im Browser gespeichert).
 
 ## Einrichten (einmalig, ca. 5 Minuten)
 

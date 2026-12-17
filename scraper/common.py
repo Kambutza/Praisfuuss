@@ -32,6 +32,7 @@ class Product:
     category: str = ""
     image: str = ""
     country: str = ""
+    match: str = ""  # gleicher Artikel in anderen Ländern, z. B. "aldi:7079"
     id: str = field(default="")
 
     def __post_init__(self) -> None:
@@ -64,6 +65,27 @@ class PoliteSession:
             self._robots[host] = rp
         return self._robots[host].can_fetch(USER_AGENT, url)
 
+    def _wait(self, url: str) -> None:
+        if not self.allowed(url):
+            raise PermissionError(f"robots.txt verbietet: {url}")
+        host = urlparse(url).netloc
+        wait = self._last.get(host, 0) + self.delay - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        self._last[host] = time.monotonic()
+
+    def post_json(self, url: str, payload: dict, headers: dict | None = None) -> dict:
+        self._wait(url)
+        r = self.s.post(url, json=payload, headers=headers or {}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+
+    def get_json(self, url: str, headers: dict | None = None) -> dict:
+        self._wait(url)
+        r = self.s.get(url, headers=headers or {}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+
     def get(self, url: str) -> requests.Response:
         if not self.allowed(url):
             raise PermissionError(f"robots.txt verbietet: {url}")
@@ -91,7 +113,7 @@ def parse_price(text: str | None) -> float | None:
 
 _UNIT_FACTORS = {
     "kg": ("kg", 1), "g": ("kg", 1000), "l": ("l", 1), "ml": ("l", 1000), "cl": ("l", 100),
-    "stück": ("Stück", 1), "stk": ("Stück", 1), "pièce": ("Stück", 1), "piece": ("Stück", 1),
+    "stück": ("Stück", 1), "stk": ("Stück", 1), "pce": ("Stück", 1), "pc": ("Stück", 1), "ct": ("Stück", 1), "pièce": ("Stück", 1), "piece": ("Stück", 1),
 }
 
 
@@ -105,6 +127,8 @@ def parse_unit_price(text: str | None) -> tuple[float | None, str]:
         return None, ""
     t = text.lower().replace("\u00a0", " ")
     patterns = [
+        # "1,37 €/l" oder "8,19 €/kg"
+        r"(?P<price>\d+[.,]\d+)\s*€\s*/\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|l|stück|stk|pce|pc|pièce)\b",
         # "... 1,65 € je 100 g"
         r"(?P<price>\d+[.,]\d+)\s*€?\s*je\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|l|stück|stk)\b",
         # "par 100 g = 0.89" / "1 kg = 9,78"
