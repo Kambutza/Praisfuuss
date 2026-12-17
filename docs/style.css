@@ -206,3 +206,15 @@ main { padding-bottom: 80px; }
 .pick-list .price small { display: block; color: var(--muted); font-size: 11px; }
 .picker .row { flex-wrap: wrap; }
 .ltable td small.size { color: var(--promo); }
+
+/* Preisradar */
+.radar-box { background: var(--card); border: 2px solid var(--accent); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.radar-box .radar-head { font-weight: 700; margin-bottom: 4px; }
+.radar-box .radar-head small { color: var(--muted); font-weight: 400; }
+.radar-box p { margin: 4px 0; }
+.radar { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+.radar td { padding: 5px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+.radar td small { display: block; color: var(--muted); font-size: 12px; }
+.radar tr.cheap td b { color: var(--good); }
+.radar tr.own td:first-child { border-left: 3px solid var(--own); padding-left: 6px; }
+.radar-box { scroll-margin-top: 150px; }

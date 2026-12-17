@@ -119,6 +119,7 @@ async function init() {
   migrateOwn();
   const own = loadOwn(), mine = new Set(own.map((x) => x.url));
   [...p.filter((x) => !mine.has(x.url)), ...own].forEach(addProduct); // auf diesem Handy Geändertes gilt
+  markSuperseded();
   VOCAB = [...new Set(products.flatMap((x) => x._s.split(/[^a-z0-9]+/)).filter((w) => w.length >= 4 && !/\d/.test(w)))];
   VOCAB_SET = new Set(VOCAB);
   priceHistory = h;
@@ -467,9 +468,17 @@ const VARIANTS = [["zero", /\b(zero|sans sucres?|zuckerfrei|ohne zucker|sugar fr
   ["lactose", /\b(lactose|laktosefrei|sans lactose)\b/]];
 const variantOf = (p) => p._var ??= VARIANTS.filter(([, re]) => re.test(norm(p.name))).map(([k]) => k).join("+");
 
-/** Gleiche Größe und Sorte bevorzugen (33 cl, 0,5 l, 1,5 l haben ganz andere Literpreise). */
+/** Gleiche Marke? (Coca-Cola ist nicht RIVER Cola). Fehlt eine Marke, zählt der Name. */
+function sameBrand(p, q) {
+  const a = norm(p.brand).replace(/[^a-z0-9]/g, ""), b = norm(q.brand).replace(/[^a-z0-9]/g, "");
+  if (!a || !b) { const br = a || b, other = a ? q : p; return !br || norm(other.name).replace(/[^a-z0-9]/g, "").includes(br) || !(a && b); }
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+/** Gleiche Größe, Sorte und Marke bevorzugen (33 cl, 0,5 l, 1,5 l haben ganz andere Literpreise). */
 function packScore(p, q) {
   let s = variantOf(p) === variantOf(q) ? 0 : -0.4;
+  if (p.brand && q.brand && !sameBrand(p, q)) s -= 0.35;
   const a = packOf(p), b = packOf(q);
   if (a && b && a.unit === b.unit) {
     if (Math.abs(a.each - b.each) < 1e-6) s += a.n === b.n ? 0.3 : 0.15;
@@ -635,7 +644,7 @@ function bestPlan(rows, shops) {
     let cs = cells.map((c, j) => c && { ...c, shop: shops[j] }).filter(Boolean);
     if (!cs.length) { missing.push(p ? p.name : it.name); return; }
     if (cs.some((c) => (c.base ?? c.s) >= 0.6)) cs = cs.filter((c) => (c.base ?? c.s) >= 0.6); // unsichere Treffer nur, wenn es nichts Besseres gibt
-    const exact = (c) => c.q === p || c.picked || (c.base ?? c.s) >= 3 || (p && sameEach(p, c.q) && variantOf(p) === variantOf(c.q));
+    const exact = (c) => c.q === p || c.picked || (c.base ?? c.s) >= 3 || (p && sameEach(p, c.q) && variantOf(p) === variantOf(c.q) && (!p.brand || !c.q.brand || sameBrand(p, c.q)));
     if (cs.some(exact)) cs = cs.filter(exact); // gleiche Größe und Sorte vor billigerem Literpreis in anderer Größe
     const b = cs.reduce((x, y) => (y.cost < x.cost ? y : x));
     const orig = cs.find((c) => c.q === p);
@@ -879,6 +888,8 @@ function saveEntry(e) {
   }
   const old = products.find((p) => p.url === url);
   if (old) { const prod = makeProd(x, old._i); products[old._i] = prod; indexProd(prod); } else addProduct(x);
+  products.forEach((p) => { if (p._old) { p._old = false; p._expired = !!applyOffer(p)._expired; } });
+  markSuperseded();
   activeShops.add(shop); // neuer Laden soll sofort sichtbar sein
   VOCAB_SET.add(norm(x.name));
   $("q").value = x.name; // gleich anzeigen
@@ -1078,7 +1089,66 @@ async function scanBarcode() {
     f.dispatchEvent(new Event("input"));
   }
   $("entryMsg").textContent = info ? `Erkannt: ${info.name}${info.source ? ` (aus ${info.source})` : ""}. Jetzt nur noch den Preis eintragen.` : `Barcode ${code} gelesen. Das Produkt kenne ich noch nicht, bitte den Namen eintippen.`;
+  const seen = products.filter((p) => p._own && sameEAN({ ean: code }, p)).sort((a, b) => (b.entered || "").localeCompare(a.entered || ""));
+  if (seen.length) {
+    const best = seen.filter((p) => !p._old).reduce((a, b) => (b.price < a.price ? b : a), seen[0]);
+    $("entryMsg").textContent += ` 📡 Zuletzt ${eur(seen[0].price)} bei ${shopLabel(seen[0].shop)} am ${deDate(seen[0].entered)}; am günstigsten ${eur(best.price)} bei ${shopLabel(best.shop)}.`;
+  }
   (info ? f.regular : f.name).focus();
+}
+
+/** Ältere eigene Preise desselben Produkts im selben Laden nur noch als Verlauf (nicht doppelt in der Suche). */
+function markSuperseded() {
+  const groups = new Map();
+  for (const p of products) {
+    if (!p._own) continue;
+    const k = p.shop + "|" + (p.ean ? p.ean.replace(/^0+/, "") : norm(p.name) + "|" + norm(p.sales_unit || ""));
+    (groups.get(k) || groups.set(k, []).get(k)).push(p);
+  }
+  for (const g of groups.values()) {
+    g.sort((a, b) => (a.entered || "").localeCompare(b.entered || "") || String(a.url).localeCompare(String(b.url), "de", { numeric: true }));
+    g.forEach((p, i) => { if (i < g.length - 1) { p._old = true; p._expired = true; } });
+  }
+}
+
+/** Preisradar zu einem Barcode: alle selbst erfassten Preise (Verlauf je Laden) und passende Online-Preise. */
+function radarHTML(ean, info) {
+  const own = products.filter((p) => p._own && sameEAN({ ean }, p));
+  const ref = [...own].sort((a, b) => (b.entered || "").localeCompare(a.entered || ""))[0];
+  const rows = [];
+  const byShop = {};
+  own.forEach((p) => (byShop[p.shop] ||= []).push(p));
+  for (const [shop, list] of Object.entries(byShop)) {
+    list.sort((a, b) => (a.entered || "").localeCompare(b.entered || ""));
+    const last = list[list.length - 1];
+    rows.push({ shop, q: last, price: last.price, cost: ref ? costFor(ref, last) : last.price, date: last.entered,
+      hist: list.map((x) => `${deDate(x.entered).slice(0, 6)} ${eur(x.offer_price ?? x.regular_price ?? x.price)}${x.offer_price != null ? "🏷️" : ""}`), own: true });
+  }
+  if (ref) {
+    const shops = [...new Set(products.filter((x) => !x._own).map((x) => x.shop))];
+    for (const shop of shops) {
+      const e = equivalentIn(ref, shop); if (!e || e.q._own) continue;
+      if ((e.base ?? e.s) < 0.6 || !sameEach(ref, e.q) || variantOf(ref) !== variantOf(e.q) || !sameBrand(ref, e.q)) continue;
+      const h = priceHistory[e.q.id] || [];
+      rows.push({ shop, q: e.q, price: e.q.price, cost: costFor(ref, e.q), date: "", hist: h.slice(-3).map(([t, v]) => `${t.slice(5).split("-").reverse().join(".")}. ${eur(v)}`), own: false });
+    }
+  }
+  if (!rows.length) return "";
+  rows.sort((a, b) => a.cost - b.cost);
+  const lastScan = own.length ? own.reduce((a, b) => ((b.entered || "") > (a.entered || "") ? b : a)) : null;
+  const best = rows[0];
+  return `<div class="radar-head">📡 Preisradar: ${esc((ref || info).name)} <small>${esc(ref?.sales_unit || info?.qty || "")} · Barcode ${esc(ean)}</small></div>
+    ${lastScan ? `<p>Zuletzt erfasst: <b>${eur(lastScan.price)}</b> bei ${esc(shopLabel(lastScan.shop))} am ${deDate(lastScan.entered)}</p>` : ""}
+    <p>Am günstigsten: <b>${eur(best.cost)}</b> bei ${esc(shopLabel(best.shop))}${best.own ? ` (selbst erfasst am ${deDate(best.date)})` : " (online)"}</p>
+    <table class="radar"><tbody>${rows.map((r) => `<tr class="${r === best ? "cheap" : ""}${r.own ? " own" : ""}"><td>${esc(shopLabel(r.shop))}<small>${r.own ? "selbst erfasst" : esc(r.q.name + " " + (r.q.sales_unit || ""))}</small></td>
+      <td><b>${eur(r.cost)}</b>${Math.abs(r.cost - r.price) > 0.005 ? `<small>Packung ${eur(r.price)}</small>` : ""}</td><td><small>${esc(r.hist.join(" → "))}</small></td></tr>`).join("")}</tbody></table>
+    ${!own.length ? `<p class="hint">Noch kein eigener Preis mit diesem Barcode. Wenn du ihn im Laden erfasst, wächst der Radar mit jedem Scan.</p>` : ""}`;
+}
+
+function showRadar(ean, info) {
+  const el = $("radar"), html = radarHTML(ean, info);
+  el.hidden = !html; el.innerHTML = html + `<button type="button" class="linkbtn" id="closeRadar">schließen</button>`;
+  if (html) { $("closeRadar").onclick = () => (el.hidden = true); el.scrollIntoView({ behavior: "smooth", block: "start" }); }
 }
 
 /** Scan-Knopf in der Suche: Produkt per Barcode finden. */
@@ -1098,6 +1168,7 @@ async function scanSearch() {
   for (const t of tries) { $("q").value = t; shown = PAGE; update(); if (current.length) break; }
   $("status").innerHTML += ` · 📷 ${esc(info.name)}${info.brand ? ` (${esc(info.brand)})` : ""} <button type="button" class="linkbtn" id="scanToEntry">Preis dafür erfassen</button>`;
   $("scanToEntry").onclick = () => { openEntry({ ean: code, name: info.name, brand: info.brand, qty: info.qty }); const f = $("entry").querySelector("form"); if (info.image) f.dataset.image = info.image; };
+  showRadar(code, info);
 }
 
 function initEntry() {
