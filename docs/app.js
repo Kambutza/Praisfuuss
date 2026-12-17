@@ -1,7 +1,7 @@
 "use strict";
 
 const SHOPS = {
-  aldi_lu: "ALDI", aldi_be: "ALDI", auchan_lu: "Auchan", delhaize_be: "Delhaize", delhaize_lu: "Delhaize",
+  aldi_lu: "ALDI", aldi_be: "ALDI", aldi_nord_de: "ALDI Nord", aldi_sued_de: "ALDI SÜD", auchan_lu: "Auchan", delhaize_be: "Delhaize", delhaize_lu: "Delhaize",
   lidl_de: "Lidl", lidl_fr: "Lidl", lidl_lu: "Lidl", norma_de: "NORMA", cactus_lu: "Cactus", dm_de: "dm",
 };
 const COUNTRIES = { LU: "🇱🇺 Luxemburg", DE: "🇩🇪 Deutschland", FR: "🇫🇷 Frankreich", BE: "🇧🇪 Belgien" };
@@ -12,8 +12,8 @@ const $ = (id) => document.getElementById(id);
 const eur = (n) => n == null ? "" : n.toLocaleString("de-DE", { style: "currency", currency: "EUR" });
 const norm = (s) => (s || "").toLowerCase().replace(/ß/g, "ss").replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const countryOf = (p) => p.country || (p.shop.split("_")[1] || "").toUpperCase();
-const shopLabel = (s) => `${FLAG[(s.split("_")[1] || "").toUpperCase()] || ""} ${SHOPS[s] || s}`.trim();
+const countryOf = (p) => p.country || p.shop.split("_").pop().toUpperCase();
+const shopLabel = (s) => `${FLAG[s.split("_").pop().toUpperCase()] || ""} ${SHOPS[s] || s}`.trim();
 const shopColor = (s) => `var(--${s.split("_")[0]}, var(--other))`;
 
 // ---- Deutsch/Französisch-Wörterbuch ---------------------------------------
@@ -37,7 +37,7 @@ function concepts(text) {
     if (g == null && w.length > 4) g = WORD_TO_GROUP.get(w.replace(/(en|n|s|e)$/, ""));
     if (g == null) for (const { t: term, i } of PREFIX_TERMS) if (w.startsWith(term) || w.endsWith(term)) { g = i; break; }
     if (g != null) out.add("#" + g);
-    else if (w.length >= 3) out.add(w);
+    else if (w.length >= 3) out.add(w.length > 4 ? w.replace(/(e?s|x)$/, "") : w); // Mehrzahl ignorieren
   }
   return out;
 }
@@ -98,11 +98,8 @@ async function init() {
     load("data/products.json", []), load("data/history.json", {}),
     load("data/meta.json", {}), load("data/flyers.json", []),
   ]);
-  products = p.map((x, i) => ({
-    ...x, _i: i, _c: concepts([x.brand, x.name].join(" ")), _country: countryOf(x),
-    _s: " " + norm([x.name, x.brand, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " "),
-  }));
-  for (const x of products) for (const c of x._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(x._i); }
+  products = [];
+  [...p, ...loadOwn()].forEach(addProduct);
   VOCAB = [...new Set(products.flatMap((x) => x._s.split(/[^a-z0-9]+/)).filter((w) => w.length >= 4 && !/\d/.test(w)))];
   VOCAB_SET = new Set(VOCAB);
   priceHistory = h;
@@ -154,6 +151,16 @@ function renderShopBar() {
     return `<div class="shop-row"><button class="country" data-country="${c}" title="Alle Geschäfte in diesem Land ein/aus">${COUNTRIES[c]}</button>
       ${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s].toLocaleString("de-DE")}</small></button>`).join("")}</div>`;
   }).join("") + `<div class="shop-row"><button class="country" data-all="on">alle an</button><button class="country" data-all="off">alle aus</button></div>`;
+}
+
+function addProduct(x) {
+  const i = products.length;
+  const prod = { ...x, _i: i, _c: concepts([x.brand, x.name].join(" ")), _country: countryOf(x),
+    _s: " " + norm([x.name, x.brand, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " ") };
+  products.push(prod);
+  for (const c of prod._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(i); }
+  if (byId.m) byId.m.set(prod.id, prod);
+  return prod;
 }
 
 const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
@@ -214,6 +221,7 @@ function itemHTML(p, extra = "") {
         ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}${extra}
       </div>
       <div class="price">
+        <button class="basket" data-pid="${p._i}" title="In den Einkaufskorb" aria-label="In den Einkaufskorb">🧺</button>
         ${p.old_price ? `<s>${eur(p.old_price)}</s>` : ""}
         <b>${eur(p.price)}</b>
         ${p.unit_price != null ? `<span class="up">${eur(p.unit_price)} / ${esc(p.base_unit)}</span>` : ""}
@@ -323,86 +331,108 @@ function renderMeta(meta) {
 }
 
 
-// ---- Einkaufsliste (wird nur in diesem Browser gespeichert) ----------------
-const LIST_KEY = "praisfuuss-liste";
+// ---- Einkaufskorb (wird nur in diesem Browser gespeichert) ------------------
+const LIST_KEY = "praisfuuss-korb";
 const loadList = () => { try { return JSON.parse(localStorage.getItem(LIST_KEY)) || []; } catch { return []; } };
 const saveList = (l) => localStorage.setItem(LIST_KEY, JSON.stringify(l));
+const byId = () => { if (!byId.m) byId.m = new Map(products.map((p) => [p.id, p])); return byId.m; };
 
-/** Günstigster Treffer für einen Listeneintrag in einem Shop. */
-function cheapestFor(term, shop) {
-  const words = term.split(/\s+/).filter(Boolean).map(variants);
+function addToBasket(p) {
+  const list = loadList();
+  const found = list.find((x) => x.id === p.id);
+  found ? found.qty++ : list.push({ id: p.id, qty: 1, name: p.name, shop: p.shop });
+  saveList(list); renderList();
+  $("listCount").classList.remove("pulse"); void $("listCount").offsetWidth; $("listCount").classList.add("pulse");
+}
+
+/** Dasselbe Produkt in einem anderen Shop: gleicher Begriff (Butter = Beurre), gleiche Einheit. */
+function equivalentIn(p, shop) {
+  if (p.shop === shop) return { q: p, s: 3 };
+  const scores = new Map();
+  for (const c of p._c) for (const i of index.get(c) || []) if (products[i].shop === shop) scores.set(i, 1);
   let best = null;
-  for (const p of products) {
-    if (p.shop !== shop || !words.every((vs) => vs.some((v) => hit(p, v)))) continue;
-    if (!best || (p.unit_price ?? Infinity) < (best.unit_price ?? Infinity) ||
-        ((p.unit_price ?? Infinity) === (best.unit_price ?? Infinity) && p.price < best.price)) best = p;
+  for (const i of scores.keys()) {
+    const q = products[i];
+    if (p.base_unit && q.base_unit && p.base_unit !== q.base_unit) continue;
+    let s = similarity(p._c, q._c);
+    if (p.match && p.match === q.match) s = 2;
+    if (p.brand && q.brand && norm(p.brand) === norm(q.brand)) s += 0.15;
+    if (s < 0.5) continue;
+    const better = !best || s > best.s + 0.05 ||
+      (Math.abs(s - best.s) <= 0.05 && (q.unit_price ?? q.price) < (best.q.unit_price ?? best.q.price));
+    if (better) best = { q, s };
   }
   return best;
+}
+
+/** Preis für die gleiche Menge wie das Original (z. B. 500 g), sonst Packungspreis. */
+function costFor(p, q) {
+  if (q === p) return p.price;
+  if (p.unit_price && q.unit_price && p.base_unit === q.base_unit) return q.unit_price * (p.price / p.unit_price);
+  return q.price;
 }
 
 function renderList() {
   const list = loadList();
   const el = $("listTable");
-  $("listCount").textContent = list.length ? `(${list.length})` : "";
-  if (!list.length) { el.innerHTML = `<p class="hint">Noch leer. Trag oben Zutaten ein, z. B. „milch“, „butter“, „nudeln“, „tomaten“. Deutsch oder Französisch geht beides.</p>`; return; }
+  $("listCount").textContent = list.length ? `(${list.reduce((n, x) => n + x.qty, 0)})` : "";
+  if (!list.length) { el.innerHTML = `<p class="hint">Noch leer. Tippe bei einem Suchergebnis auf 🧺, um genau dieses Produkt in den Korb zu legen.</p>`; return; }
   const shops = [...new Set(products.map((p) => p.shop))].filter((s) => activeShops.has(s))
     .sort((a, b) => countryOf({ shop: a }).localeCompare(countryOf({ shop: b })) || a.localeCompare(b));
-  const cells = list.map((it) => shops.map((s) => cheapestFor(it.term, s)));
+  const rows = list.map((it) => {
+    const p = byId().get(it.id);
+    return { it, p, cells: shops.map((s) => { if (!p) return null; const e = equivalentIn(p, s); return e && { ...e, cost: costFor(p, e.q) * it.qty }; }) };
+  });
   const totals = shops.map((_, j) => {
     let sum = 0, missing = 0;
-    list.forEach((it, i) => { const p = cells[i][j]; p ? sum += p.price * it.qty : missing++; });
+    rows.forEach((r) => { const c = r.cells[j]; c ? sum += c.cost : missing++; });
     return { sum, missing };
   });
   const complete = totals.filter((t) => !t.missing).map((t) => t.sum);
-  const bestTotal = complete.length ? Math.min(...complete) : null; // günstigster einzelner Shop
-  // günstigster Mix: pro Zutat der billigste Shop
+  const bestTotal = complete.length ? Math.min(...complete) : null;
   let mix = 0, mixMissing = 0;
-  list.forEach((it, i) => { const ps = cells[i].filter(Boolean); ps.length ? mix += Math.min(...ps.map((p) => p.price)) * it.qty : mixMissing++; });
-  // je Land: jede Zutat beim günstigsten Shop dieses Landes
+  rows.forEach((r) => { const cs = r.cells.filter(Boolean); cs.length ? mix += Math.min(...cs.map((c) => c.cost)) : mixMissing++; });
   const perCountry = {};
   for (const c of Object.keys(COUNTRIES)) {
     let sum = 0, missing = 0; const used = new Set();
-    list.forEach((it, i) => {
-      const ps = cells[i].map((p, j) => p && countryOf({ shop: shops[j] }) === c ? p : null).filter(Boolean);
-      if (!ps.length) { missing++; return; }
-      const b = ps.reduce((x, y) => (y.price < x.price ? y : x));
-      sum += b.price * it.qty; used.add(SHOPS[b.shop]);
+    rows.forEach((r) => {
+      const cs = r.cells.map((x, j) => x && countryOf({ shop: shops[j] }) === c ? { ...x, shop: shops[j] } : null).filter(Boolean);
+      if (!cs.length) { missing++; return; }
+      const b = cs.reduce((x, y) => (y.cost < x.cost ? y : x));
+      sum += b.cost; used.add(SHOPS[b.shop]);
     });
     if (used.size) perCountry[c] = { sum, missing, shops: [...used] };
   }
-  const fullCountries = Object.values(perCountry).filter((x) => !x.missing).map((x) => x.sum);
-  const bestCountry = fullCountries.length ? Math.min(...fullCountries) : null;
+  const full = Object.values(perCountry).filter((x) => !x.missing).map((x) => x.sum);
+  const bestCountry = full.length ? Math.min(...full) : null;
+
   el.innerHTML = `
     <div class="sum-grid list-sum">${Object.keys(COUNTRIES).map((c) => { const b = perCountry[c];
       return b ? `<div class="best${!b.missing && b.sum === bestCountry ? " top" : ""}"><small>${COUNTRIES[c]}</small><b>${eur(b.sum)}</b><small>${esc(b.shops.join(" + "))}${b.missing ? ` · ${b.missing} fehlt` : ""}</small></div>`
                : `<div class="best none"><small>${COUNTRIES[c]}</small><b>–</b><small>nichts gefunden</small></div>`; }).join("")}
-      <div class="best"><small>🧺 Günstigster Mix aus allen Shops</small><b>${eur(mix)}</b><small>${mixMissing ? `${mixMissing} Zutat(en) nirgends gefunden` : "jede Zutat beim billigsten Shop"}</small></div>
+      <div class="best"><small>🧺 Günstigster Mix aus allen Shops</small><b>${eur(mix)}</b><small>${mixMissing ? `${mixMissing} Produkt(e) nirgends gefunden` : "jedes Produkt beim billigsten Shop"}</small></div>
     </div>
     <div class="table-wrap"><table class="ltable">
-      <thead><tr><th>Zutat</th><th>Menge</th>${shops.map((s) => `<th style="--c:${shopColor(s)}">${esc(shopLabel(s))}</th>`).join("")}<th></th></tr></thead>
-      <tbody>${list.map((it, i) => {
-        const prices = cells[i].filter(Boolean).map((p) => p.price);
-        const min = prices.length ? Math.min(...prices) : null;
-        return `<tr><td>${esc(it.term)}</td>
-          <td><input type="number" min="1" max="99" value="${it.qty}" data-qty="${i}" aria-label="Menge"></td>
-          ${cells[i].map((p) => p ? `<td class="${p.price === min ? "cheap" : ""}" title="${esc(p.name + " " + (p.sales_unit || ""))}"><a href="${esc(p.url)}" target="_blank" rel="noopener">${eur(p.price * it.qty)}</a><small>${esc(p.name)}</small></td>` : `<td class="na">–</td>`).join("")}
+      <thead><tr><th>Produkt</th><th>Anzahl</th>${shops.map((s) => `<th style="--c:${shopColor(s)}">${esc(shopLabel(s))}</th>`).join("")}<th></th></tr></thead>
+      <tbody>${rows.map(({ it, p, cells }, i) => {
+        const min = Math.min(...cells.filter(Boolean).map((c) => c.cost));
+        return `<tr><td><b>${esc(p ? p.name : it.name)}</b><small>${esc(shopLabel(it.shop))}${p?.sales_unit ? " · " + esc(p.sales_unit) : ""}${p ? "" : " · nicht mehr im Angebot"}</small></td>
+          <td><input type="number" min="1" max="99" value="${it.qty}" data-qty="${i}" aria-label="Anzahl"></td>
+          ${cells.map((c) => c ? `<td class="${c.cost === min ? "cheap" : ""}${c.s < 0.6 ? " approx" : ""}" title="${esc(c.q.name + " " + (c.q.sales_unit || ""))}"><a href="${esc(c.q.url)}" target="_blank" rel="noopener">${eur(c.cost)}</a><small>${c.q === p ? "Original" : esc(c.q.name)}${c.s < 0.6 ? " (ähnlich)" : ""}</small></td>` : `<td class="na">–</td>`).join("")}
           <td><button class="x" data-del="${i}" aria-label="Entfernen">✕</button></td></tr>`;
       }).join("")}</tbody>
       <tfoot><tr><th>Summe</th><th></th>${totals.map((t) => `<th class="${t.sum === bestTotal && !t.missing ? "cheap" : ""}">${eur(t.sum)}${t.missing ? `<small>${t.missing} fehlt</small>` : ""}</th>`).join("")}<th></th></tr></tfoot>
     </table></div>
-    <p class="hint">Pro Shop wird automatisch das Produkt mit dem günstigsten Grundpreis genommen. Genauer suchen hilft, z. B. „milch 1 l“ oder „beurre doux“.</p>`;
+    <p class="hint">In jedem Shop wird dasselbe Produkt gesucht (auch auf Französisch/Deutsch) und für die <b>gleiche Menge</b> gerechnet, z. B. 500 g. „ähnlich“ heißt: kein genau gleiches Produkt gefunden.</p>`;
 }
 
 function initList() {
-  const add = (term) => {
-    term = term.trim(); if (!term) return;
-    const list = loadList();
-    const found = list.find((x) => norm(x.term) === norm(term));
-    found ? found.qty++ : list.push({ term, qty: 1 });
-    saveList(list); renderList();
-  };
-  $("listForm").addEventListener("submit", (e) => { e.preventDefault(); add($("listInput").value); $("listInput").value = ""; });
-  $("addQuery").addEventListener("click", () => { add($("q").value); $("liste").open = true; });
+  $("results").addEventListener("click", (e) => {
+    const b = e.target.closest(".basket"); if (!b) return;
+    e.stopPropagation();
+    const p = products[+b.dataset.pid]; if (p) addToBasket(p);
+    b.textContent = "✓"; setTimeout(() => (b.textContent = "🧺"), 900);
+  }, true);
   $("listTable").addEventListener("change", (e) => {
     const i = e.target.dataset.qty; if (i == null) return;
     const list = loadList(); list[i].qty = Math.max(1, Math.min(99, +e.target.value || 1)); saveList(list); renderList();
@@ -415,4 +445,119 @@ function initList() {
   renderList();
 }
 
+// ---- Preise im Laden selbst erfassen ---------------------------------------
+const OWN_KEY = "praisfuuss-eigene-preise";
+const OWN_SHOPS = { cactus_lu: "Cactus", delhaize_lu: "Delhaize", lidl_lu: "Lidl", auchan_lu: "Auchan", aldi_lu: "ALDI",
+  dm_de: "dm", aldi_nord_de: "ALDI Nord", aldi_sued_de: "ALDI SÜD", rewe_de: "REWE", edeka_de: "EDEKA", kaufland_de: "Kaufland", lidl_de: "Lidl", norma_de: "NORMA",
+  auchan_fr: "Auchan", carrefour_fr: "Carrefour", leclerc_fr: "E.Leclerc", cora_fr: "Cora", lidl_fr: "Lidl",
+  delhaize_be: "Delhaize", colruyt_be: "Colruyt", aldi_be: "ALDI", lidl_be: "Lidl" };
+Object.entries(OWN_SHOPS).forEach(([k, v]) => SHOPS[k] = SHOPS[k] || v);
+const loadOwn = () => { try { return JSON.parse(localStorage.getItem(OWN_KEY)) || []; } catch { return []; } };
+
+/** "500 g", "6 x 1 l", "1,5kg", "75 cl", "10 Stück" -> Menge in kg / l / Stück. */
+function parseQty(t) {
+  const m = norm(t).replace(",", ".").match(/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(kg|g|l|cl|ml|stuck|stk|st|pieces?|pce|x)?\b/);
+  if (!m) return null;
+  const n = (+m[1] || 1) * +m[2];
+  const f = { kg: ["kg", 1], g: ["kg", 1000], l: ["l", 1], cl: ["l", 100], ml: ["l", 1000] }[m[3]] || ["Stück", 1];
+  return { amount: n / f[1], unit: f[0] };
+}
+
+function openEntry(prefill = {}) {
+  const d = $("entry");
+  const f = d.querySelector("form");
+  f.reset();
+  const last = localStorage.getItem("praisfuuss-letzter-laden");
+  if (last) f.shop.value = last;
+  Object.entries(prefill).forEach(([k, v]) => f[k] && (f[k].value = v));
+  $("entryMsg").textContent = "";
+  d.showModal();
+}
+
+function saveEntry(e) {
+  e.preventDefault();
+  const f = e.target;
+  const price = parseFloat(f.price.value.replace(",", "."));
+  if (!f.name.value.trim() || !(price > 0)) { $("entryMsg").textContent = "Bitte Produkt und Preis eintragen."; return; }
+  const q = parseQty(f.qty.value);
+  const today = new Date().toISOString().slice(0, 10);
+  const shop = f.shop.value;
+  const x = {
+    id: "own-" + Date.now(), shop, country: shop.split("_").pop().toUpperCase(),
+    name: f.name.value.trim(), brand: f.brand.value.trim(), price, sales_unit: f.qty.value.trim(),
+    unit_price: q && q.amount ? Math.round(price / q.amount * 100) / 100 : undefined, base_unit: q ? q.unit : undefined,
+    ean: f.ean.value.trim(), promo: "selbst erfasst " + today.split("-").reverse().join("."), url: "eigen:" + Date.now(),
+  };
+  const own = loadOwn(); own.push(x); localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  localStorage.setItem("praisfuuss-letzter-laden", shop);
+  addProduct(x);
+  renderShopBar(); update();
+  $("entryMsg").innerHTML = `Gespeichert ✓ (auf diesem Handy). <a href="${githubLink([x])}" target="_blank" rel="noopener">Dauerhaft auf GitHub speichern ↗</a>`;
+  f.name.value = ""; f.brand.value = ""; f.price.value = ""; f.qty.value = ""; f.ean.value = "";
+}
+
+/** Link auf GitHub, der eine CSV-Datei mit den Preisen vorbereitet: dort nur noch "Commit" drücken. */
+function githubLink(rows) {
+  const owner = location.hostname.split(".")[0];
+  const repo = location.pathname.split("/").filter(Boolean)[0] || "Praisfuuss";
+  const csvq = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\n" + rows.map((x) =>
+    [x.shop, x.name, x.brand, String(x.price).replace(".", ","), x.sales_unit,
+     x.unit_price ? `${String(x.unit_price).replace(".", ",")} € je 1 ${x.base_unit === "Stück" ? "Stück" : x.base_unit}` : "",
+     (x.promo || "").replace(/\D+/g, "").replace(/(\d{2})(\d{2})(\d{4})/, "$3-$2-$1"), "", x.ean].map(csvq).join(",")).join("\n") + "\n";
+  const file = `config/preise/${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.csv`;
+  return `https://github.com/${owner}/${repo}/new/main?filename=${encodeURIComponent(file)}&value=${encodeURIComponent(csv)}`;
+}
+
+async function scanBarcode() {
+  const out = $("entry").querySelector("[name=ean]");
+  if (!("BarcodeDetector" in window)) { $("entryMsg").textContent = "Dieser Browser kann keine Barcodes lesen (z. B. Safari). Bitte die Nummer unter dem Strichcode abtippen."; out.focus(); return; }
+  const video = $("scanVideo");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  } catch { $("entryMsg").textContent = "Kamera nicht erlaubt."; return; }
+  video.hidden = false; video.srcObject = stream; await video.play();
+  const det = new BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+  const stop = () => { stream.getTracks().forEach((t) => t.stop()); video.hidden = true; };
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20000 && !video.hidden) {
+    try {
+      const codes = await det.detect(video);
+      if (codes.length) {
+        out.value = codes[0].rawValue; stop();
+        const known = products.find((x) => x.ean && x.ean === out.value);
+        if (known) { const f = $("entry").querySelector("form"); f.name.value ||= known.name; f.brand.value ||= known.brand || ""; f.qty.value ||= known.sales_unit || ""; }
+        $("entryMsg").textContent = known ? "Erkannt: " + known.name : "Barcode gelesen.";
+        return;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  stop(); $("entryMsg").textContent = "Kein Barcode erkannt. Bitte abtippen.";
+}
+
+function initEntry() {
+  const sel = $("entry").querySelector("[name=shop]");
+  sel.innerHTML = Object.keys(COUNTRIES).map((c) => `<optgroup label="${COUNTRIES[c]}">${
+    Object.entries(OWN_SHOPS).filter(([k]) => k.endsWith("_" + c.toLowerCase())).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</optgroup>`).join("");
+  $("openEntry").addEventListener("click", () => openEntry());
+  const f = $("entry").querySelector("form");
+  const live = () => {
+    const price = parseFloat(f.price.value.replace(",", ".")), q = parseQty(f.qty.value);
+    $("unitLive").textContent = price > 0 && q && q.amount && f.qty.value.trim()
+      ? `= ${eur(price / q.amount)} pro ${q.unit === "Stück" ? "Stück" : q.unit}${q.unit === "kg" ? ` · ${eur(price / q.amount / 10)} pro 100 g` : q.unit === "l" ? ` · ${eur(price / q.amount / 10)} pro 100 ml` : ""}` : "";
+  };
+  f.price.addEventListener("input", live); f.qty.addEventListener("input", live);
+  $("entry").querySelector("form").addEventListener("submit", saveEntry);
+  $("scanBtn").addEventListener("click", scanBarcode);
+  $("closeEntry").addEventListener("click", () => { $("scanVideo").hidden = true; $("entry").close(); });
+  $("exportOwn").addEventListener("click", () => {
+    const own = loadOwn();
+    if (!own.length) { $("entryMsg").textContent = "Noch keine eigenen Preise auf diesem Handy."; return; }
+    window.open(githubLink(own), "_blank", "noopener");
+  });
+}
+
+initEntry();
 init();

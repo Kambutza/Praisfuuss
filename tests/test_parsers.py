@@ -117,3 +117,50 @@ def test_auchan():
     assert (a.price, a.old_price, a.unit_price, a.base_unit, a.brand) == (7.5, None, 1.25, "l", "Luxlait")
     assert (b.price, b.old_price, b.promo) == (6.25, 7.5, "Offre spéciale")
     assert auchan_lu.payload(key, 250)["recordQueries"][0]["settings"]["offset"] == "250"
+
+
+def test_unit_from_quantity():
+    from scraper.common import unit_from_quantity
+    assert unit_from_quantity(1.29, "500 g") == (2.58, "kg")
+    assert unit_from_quantity(6.0, "6 x 1 l") == (1.0, "l")
+    assert unit_from_quantity(2.0, "75 cl") == (2.67, "l")
+    assert unit_from_quantity(2.0, "") == (None, "")
+
+
+def test_own_prices_from_website_files(tmp_path, monkeypatch):
+    from scraper import run
+    (tmp_path / "config" / "preise").mkdir(parents=True)
+    (tmp_path / "config" / "preise" / "2026-12-17-10-00-00.csv").write_text(
+        'shop,produkt,marke,preis,menge,grundpreis,datum,link,ean\n'
+        '"cactus_lu","Lait demi-écrémé","Luxlait","1,25","1 l","","2026-12-17","","5410000000000"\n', encoding="utf-8")
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "OWN_PRICES", tmp_path / "config" / "eigene_preise.csv")
+    (p,) = run.own_prices()
+    assert (p.shop, p.country, p.price, p.unit_price, p.base_unit, p.ean) == ("cactus_lu", "LU", 1.25, 1.25, "l", "5410000000000")
+
+
+def test_aldi_sued():
+    from scraper import aldi_sued
+    html = read("aldi_sued.html")
+    assert aldi_sued.category_urls(html) == [
+        "https://www.aldi-sued.de/produkte/getraenke/k/1588161425467190",
+        "https://www.aldi-sued.de/produkte/milch-milchprodukte/k/1588161425467150",
+        "https://www.aldi-sued.de/produkte/x/k/1",
+    ]
+    assert aldi_sued.last_page(html) == 5
+    a, b = aldi_sued.parse_tiles(html, "milch")
+    assert (a.name, a.brand, a.price, a.old_price, a.unit_price, a.base_unit, a.sales_unit) == (
+        "Kaffeedrink Cappuccino 250 ml", "BARISSIMO", 0.75, None, 3.0, "l", "250 ml")
+    assert a.url == "https://www.aldi-sued.de/produkt/barissimo-kaffeedrink-cappuccino-250-ml-000000000000531838"
+    assert "Kühlung" in a.promo
+    assert (b.price, b.old_price, b.unit_price, b.promo) == (1.39, 1.65, 5.56, "Spare 15 %")
+
+
+def test_aldi_nord_areas():
+    html = ('<a href="https://www.aldi-nord.de/sortiment/milchprodukte.html">M</a>'
+            '<a href="/sortiment/milchprodukte/butter-sahne-sauerrahm.html">B</a>')
+    assert aldi.area_urls(html, "aldi_nord_de") == ["https://www.aldi-nord.de/sortiment/milchprodukte.html"]
+    assert aldi.category_urls(html, "aldi_nord_de") == ["https://www.aldi-nord.de/sortiment/milchprodukte/butter-sahne-sauerrahm.html"]
+    from scraper.common import parse_unit_price
+    assert parse_unit_price("Liter = 7.98") == (7.98, "l")
+    assert parse_unit_price("kg = 3.40") == (3.4, "kg")

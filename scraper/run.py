@@ -12,8 +12,8 @@ import logging
 import sys
 from pathlib import Path
 
-from . import aldi, auchan_lu, cactus_lu, delhaize, lidl, norma_de
-from .common import PoliteSession, Product, parse_price, parse_unit_price
+from . import aldi, aldi_sued, auchan_lu, cactus_lu, delhaize, lidl, norma_de
+from .common import PoliteSession, Product, parse_price, parse_unit_price, unit_from_quantity
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "docs" / "data"
@@ -23,6 +23,8 @@ HISTORY_DAYS = 365
 SHOPS = {
     "aldi_lu": aldi.scrape_lu,
     "aldi_be": aldi.scrape_be,
+    "aldi_nord_de": aldi.scrape_nord_de,
+    "aldi_sued_de": aldi_sued.scrape,
     "auchan_lu": auchan_lu.scrape,
     "delhaize_be": delhaize.scrape,
     "lidl_de": lidl.scrape_de,
@@ -47,28 +49,36 @@ def write_json(path: Path, data) -> None:
 
 
 def own_prices() -> list[Product]:
-    """Selbst eingetragene Preise (z. B. dm oder Cactus) aus config/eigene_preise.csv."""
-    if not OWN_PRICES.exists():
-        return []
+    """Selbst eingetragene Preise: config/eigene_preise.csv und config/preise/*.csv
+    (die Dateien legt der Knopf „Auf GitHub speichern“ auf der Webseite an)."""
+    files = [OWN_PRICES] if OWN_PRICES.exists() else []
+    files += sorted((ROOT / "config" / "preise").glob("*.csv"))
     out = []
-    with OWN_PRICES.open(encoding="utf-8") as f:
-        for row in csv.DictReader(r for r in f if not r.startswith("#")):
-            price = parse_price(row.get("preis"))
-            if not row.get("produkt") or price is None:
-                continue
-            unit_price, base_unit = parse_unit_price(row.get("grundpreis"))
-            out.append(Product(
-                shop=row["shop"].strip(),
-                name=row["produkt"].strip(),
-                brand=(row.get("marke") or "").strip(),
-                price=price,
-                sales_unit=(row.get("menge") or "").strip(),
-                unit_price=unit_price,
-                base_unit=base_unit,
-                url=(row.get("link") or "").strip() or f"manuell:{row['shop']}:{row['produkt']}",
-                promo="selbst eingetragen " + (row.get("datum") or "").strip(),
-            ))
-    return out
+    for path in files:
+        with path.open(encoding="utf-8") as f:
+            for row in csv.DictReader(r for r in f if not r.startswith("#")):
+                price = parse_price(row.get("preis"))
+                if not row.get("produkt") or not row.get("shop") or price is None:
+                    continue
+                unit_price, base_unit = parse_unit_price(row.get("grundpreis"))
+                if unit_price is None:
+                    unit_price, base_unit = unit_from_quantity(price, row.get("menge"))
+                shop = row["shop"].strip()
+                out.append(Product(
+                    shop=shop,
+                    country=shop.rsplit("_", 1)[-1].upper(),
+                    name=row["produkt"].strip(),
+                    brand=(row.get("marke") or "").strip(),
+                    price=price,
+                    sales_unit=(row.get("menge") or "").strip(),
+                    unit_price=unit_price,
+                    base_unit=base_unit,
+                    url=(row.get("link") or "").strip() or f"eigen:{shop}:{row['produkt'].strip()}",
+                    promo="selbst erfasst " + (row.get("datum") or "").strip(),
+                    ean=(row.get("ean") or "").strip(),
+                ))
+    # bei mehreren Einträgen zum selben Produkt gilt der neueste (Dateien sind nach Datum sortiert)
+    return list({p.url: p for p in out}.values())
 
 
 def main(only: list[str]) -> int:

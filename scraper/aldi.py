@@ -1,4 +1,4 @@
-"""ALDI Luxemburg und ALDI Belgien (gleiche Webseite, gleiche Artikelnummern)."""
+"""ALDI Luxemburg, ALDI Belgien und ALDI Nord (gleiche Webseite, gleiche Artikelnummern)."""
 from __future__ import annotations
 
 import logging
@@ -14,16 +14,28 @@ log = logging.getLogger(__name__)
 SHOPS = {
     "aldi_lu": {"base": "https://www.aldi.lu", "start": "/produits.html", "prefix": "/produits/", "country": "LU"},
     "aldi_be": {"base": "https://www.aldi.be", "start": "/fr/produits.html", "prefix": "/fr/produits/", "country": "BE"},
+    "aldi_nord_de": {"base": "https://www.aldi-nord.de", "start": "/sortiment.html", "prefix": "/sortiment/", "country": "DE"},
 }
 ARTNR = re.compile(r"-(\d{3,})\.html$")
 
 
+def _links(html: str, base: str) -> set[str]:
+    soup = BeautifulSoup(html, "html.parser")
+    return {urljoin(base, a["href"]).split("?")[0].split("#")[0] for a in soup.select("a[href]")}
+
+
 def category_urls(html: str, shop: str = "aldi_lu") -> list[str]:
+    """Unterkategorien: <prefix><bereich>/<kategorie>.html"""
     cfg = SHOPS[shop]
     sub = re.compile("^" + re.escape(cfg["base"] + cfg["prefix"]) + r"[^/]+/[^/]+\.html$")
-    soup = BeautifulSoup(html, "html.parser")
-    urls = {urljoin(cfg["base"], a["href"]).split("?")[0] for a in soup.select("a[href]")}
-    return sorted(u for u in urls if sub.match(u))
+    return sorted(u for u in _links(html, cfg["base"]) if sub.match(u))
+
+
+def area_urls(html: str, shop: str) -> list[str]:
+    """Bereiche: <prefix><bereich>.html (ihre Seiten verlinken die Unterkategorien)."""
+    cfg = SHOPS[shop]
+    top = re.compile("^" + re.escape(cfg["base"] + cfg["prefix"]) + r"[^/]+\.html$")
+    return sorted(u for u in _links(html, cfg["base"]) if top.match(u))
 
 
 def _text(el) -> str:
@@ -67,7 +79,14 @@ def parse_category(html: str, category: str = "", shop: str = "aldi_lu") -> list
 
 def scrape_shop(session: PoliteSession, shop: str) -> list[Product]:
     cfg = SHOPS[shop]
-    cats = category_urls(session.get(cfg["base"] + cfg["start"]).text, shop)
+    start = session.get(cfg["base"] + cfg["start"]).text
+    cats = set(category_urls(start, shop))
+    for area in area_urls(start, shop):
+        try:
+            cats |= set(category_urls(session.get(area).text, shop))
+        except Exception as e:
+            log.warning("%s %s: %s", shop, area, e)
+    cats = sorted(cats)
     log.info("%s: %d Kategorien", shop, len(cats))
     seen: dict[str, Product] = {}
     for url in cats:
@@ -86,3 +105,7 @@ def scrape_lu(session: PoliteSession) -> list[Product]:
 
 def scrape_be(session: PoliteSession) -> list[Product]:
     return scrape_shop(session, "aldi_be")
+
+
+def scrape_nord_de(session: PoliteSession) -> list[Product]:
+    return scrape_shop(session, "aldi_nord_de")

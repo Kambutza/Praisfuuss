@@ -32,6 +32,7 @@ class Product:
     category: str = ""
     image: str = ""
     country: str = ""
+    ean: str = ""  # Barcode, falls bekannt
     match: str = ""  # gleicher Artikel in anderen Ländern, z. B. "aldi:7079"
     id: str = field(default="")
 
@@ -112,7 +113,7 @@ def parse_price(text: str | None) -> float | None:
 
 
 _UNIT_FACTORS = {
-    "kg": ("kg", 1), "g": ("kg", 1000), "l": ("l", 1), "ml": ("l", 1000), "cl": ("l", 100),
+    "kg": ("kg", 1), "g": ("kg", 1000), "l": ("l", 1), "liter": ("l", 1), "ml": ("l", 1000), "cl": ("l", 100),
     "stück": ("Stück", 1), "stk": ("Stück", 1), "pce": ("Stück", 1), "pc": ("Stück", 1), "ct": ("Stück", 1), "pièce": ("Stück", 1), "piece": ("Stück", 1),
 }
 
@@ -128,11 +129,11 @@ def parse_unit_price(text: str | None) -> tuple[float | None, str]:
     t = text.lower().replace("\u00a0", " ")
     patterns = [
         # "1,37 €/l" oder "8,19 €/kg"
-        r"(?P<price>\d+[.,]\d+)\s*€\s*/\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|l|stück|stk|pce|pc|pièce)\b",
+        r"(?P<price>\d+[.,]\d+)\s*€\s*/\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|liter|l|stück|stk|pce|pc|pièce)\b",
         # "... 1,65 € je 100 g"
-        r"(?P<price>\d+[.,]\d+)\s*€?\s*je\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|l|stück|stk)\b",
+        r"(?P<price>\d+[.,]\d+)\s*€?\s*je\s*(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|liter|l|stück|stk)\b",
         # "par 100 g = 0.89" / "1 kg = 9,78"
-        r"(?:par\s*)?(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|l|stück|stk|pièce|piece)\s*=\s*(?P<price>\d*[.,]\d+|\d+)",
+        r"(?:par\s*)?(?P<qty>\d+(?:[.,]\d+)?)?\s*(?P<unit>kg|g|ml|cl|liter|l|stück|stk|pièce|piece)\s*=\s*(?P<price>\d*[.,]\d+|\d+)",
     ]
     for p in patterns:
         m = re.search(p, t)
@@ -142,3 +143,18 @@ def parse_unit_price(text: str | None) -> tuple[float | None, str]:
             base, factor = _UNIT_FACTORS[m.group("unit")]
             return round(price / qty * factor, 2), base
     return None, ""
+
+
+_QTY = re.compile(r"(?:(\d+)\s*x\s*)?(\d+(?:[.,]\d+)?)\s*(kg|g|l|cl|ml|stück|stk|st)\b", re.I)
+_QTY_UNITS = {"kg": ("kg", 1), "g": ("kg", 1000), "l": ("l", 1), "cl": ("l", 100), "ml": ("l", 1000),
+              "stück": ("Stück", 1), "stk": ("Stück", 1), "st": ("Stück", 1)}
+
+
+def unit_from_quantity(price: float, qty: str | None) -> tuple[float | None, str]:
+    """Grundpreis aus Preis und Menge: (1,29 €, '500 g') -> (2,58, 'kg')."""
+    m = _QTY.search(qty or "")
+    if not m:
+        return None, ""
+    base, factor = _QTY_UNITS[m.group(3).lower()]
+    amount = int(m.group(1) or 1) * float(m.group(2).replace(",", ".")) / factor
+    return (round(price / amount, 2), base) if amount else (None, "")

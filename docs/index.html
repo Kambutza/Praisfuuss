@@ -15,7 +15,6 @@
     <p class="sub">Supermärkte in Luxemburg, Deutschland, Frankreich und Belgien, täglich aktualisiert. Suche auf Deutsch oder Französisch.</p>
     <div class="search">
       <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, beurre, kaffee" autocomplete="off" autofocus>
-      <button id="addQuery" class="add" type="button" title="Suchbegriff auf die Einkaufsliste">+ Liste</button>
     </div>
   </header>
 
@@ -37,12 +36,8 @@
     </section>
 
     <details id="liste" class="liste">
-      <summary>🧺 Einkaufsliste <span id="listCount"></span> mit Gesamtpreis je Shop und Land</summary>
-      <form id="listForm" class="list-form">
-        <input id="listInput" type="text" placeholder="Zutat hinzufügen, z. B. nudeln" autocomplete="off">
-        <button type="submit">Hinzufügen</button>
-        <button type="button" id="clearList" class="ghost">Liste leeren</button>
-      </form>
+      <summary>🧺 Einkaufskorb <span id="listCount"></span> mit Gesamtpreis je Shop und Land</summary>
+      <div class="list-form"><button type="button" id="clearList" class="ghost">Korb leeren</button></div>
       <div id="listTable"></div>
     </details>
 
@@ -57,6 +52,33 @@
       <div id="flyers" class="flyer-row"></div>
     </section>
   </main>
+
+  <button id="openEntry" class="fab" type="button">📷 Preis erfassen</button>
+
+  <dialog id="entry" class="entry">
+    <form method="dialog">
+      <h2>Preis im Laden erfassen</h2>
+      <label>Laden <select name="shop"></select></label>
+      <label>Barcode (EAN)
+        <span class="row"><input name="ean" inputmode="numeric" placeholder="optional"><button type="button" id="scanBtn">📷 Scannen</button></span>
+      </label>
+      <video id="scanVideo" playsinline muted hidden></video>
+      <label>Produkt <input name="name" placeholder="z. B. Lait demi-écrémé" required></label>
+      <label>Marke <input name="brand" placeholder="optional, z. B. Luxlait"></label>
+      <span class="row">
+        <label>Preis € <input name="price" inputmode="decimal" placeholder="1,29" required></label>
+        <label>Menge <input name="qty" placeholder="z. B. 500 g, 1 l, 6 x 1 l"></label>
+      </span>
+      <p id="unitLive" class="unit-live"></p>
+      <p id="entryMsg" class="hint"></p>
+      <span class="row">
+        <button type="submit" class="primary">Speichern</button>
+        <button type="button" id="closeEntry" class="ghost">Schließen</button>
+      </span>
+      <p class="hint">Gespeichert wird sofort auf diesem Handy. Damit die Preise dauerhaft auf der Seite stehen (auch auf anderen Geräten), tippe danach auf „Dauerhaft auf GitHub speichern“ und dort auf „Commit changes“.
+        <button type="button" id="exportOwn" class="linkbtn">Alle meine Preise auf GitHub speichern ↗</button></p>
+    </form>
+  </dialog>
 
   <footer id="meta"></footer>
   <script src="synonyme.js"></script>

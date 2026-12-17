@@ -38,5 +38,6 @@ jobs:
             echo "Keine Änderungen."
           else
             git commit -m "Preise vom $(date -u +%Y-%m-%d)"
+            git pull --rebase --autostash -q || true
             git push
           fi
