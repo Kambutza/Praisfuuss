@@ -12,6 +12,7 @@ zeigt sie zum Suchen und Vergleichen an. Keine API-Schlüssel, keine Kosten.
 | **Lidl** | 🇩🇪 DE, 🇫🇷 FR | Online-Sortiment „Essen & Trinken“ |
 | **NORMA** | 🇩🇪 DE | Wochenangebote |
 | **Cactus, Lidl LU** | 🇱🇺 LU | nur Links zu den Prospekten (keine Online-Preise) |
+| **Grand Frais** | 🇱🇺 Contern, 🇧🇪 Messancy, 🇫🇷 Terville | Angebote des Markts (kein Online-Shop) |
 | **Delhaize LU** | 🇱🇺 LU | kein Online-Shop; der Text der Folders wird durchsucht (Suche zeigt die Prospektseite) |
 | **dm, eigene Preise** | | was du in `config/eigene_preise.csv` einträgst |
 

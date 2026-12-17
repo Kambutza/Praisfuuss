@@ -3,6 +3,7 @@
 const SHOPS = {
   aldi_lu: "ALDI", aldi_be: "ALDI", aldi_nord_de: "ALDI Nord", aldi_sued_de: "ALDI SÜD", auchan_lu: "Auchan", delhaize_be: "Delhaize", delhaize_lu: "Delhaize",
   lidl_de: "Lidl", lidl_fr: "Lidl", lidl_lu: "Lidl", norma_de: "NORMA", cactus_lu: "Cactus", dm_de: "dm",
+  grandfrais_lu: "Grand Frais", grandfrais_be: "Grand Frais", grandfrais_fr: "Grand Frais",
 };
 const COUNTRIES = { LU: "🇱🇺 Luxemburg", DE: "🇩🇪 Deutschland", FR: "🇫🇷 Frankreich", BE: "🇧🇪 Belgien" };
 const FLAG = { LU: "🇱🇺", DE: "🇩🇪", FR: "🇫🇷", BE: "🇧🇪" };
@@ -135,6 +136,10 @@ async function init() {
   ["q", "sort", "onlyPromo", "onlyMine"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; update(); }));
   $("shops").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.fold) {
+      const f = foldedCountries(); f.has(b.dataset.fold) ? f.delete(b.dataset.fold) : f.add(b.dataset.fold);
+      localStorage.setItem(FOLD_KEY, JSON.stringify([...f])); renderShopBar(); return;
+    }
     const all = [...new Set(products.map((x) => x.shop))];
     if (b.dataset.all) all.forEach((s) => b.dataset.all === "on" ? activeShops.add(s) : activeShops.delete(s));
     else if (b.dataset.country) {
@@ -158,6 +163,10 @@ const hit = (p, v) => v[0] === "=" ? strictHit(p._s, v.slice(1)) : v.length >= 5
 const HIDDEN_KEY = "praisfuuss-ausgeblendet";
 
 /** Leiste oben: alle Geschäfte nach Land, zum Ein- und Ausblenden (wird gespeichert). */
+const FOLD_KEY = "praisfuuss-eingeklappt";
+/** Eingeklappte Länder (zu Beginn alle eingeklappt, damit die Leiste auf dem Handy klein bleibt). */
+const foldedCountries = () => { const v = localStorage.getItem(FOLD_KEY); return new Set(v ? JSON.parse(v) : Object.keys(COUNTRIES)); };
+
 function renderShopBar() {
   const counts = {};
   products.forEach((x) => counts[x.shop] = (counts[x.shop] || 0) + 1);
@@ -171,9 +180,12 @@ function renderShopBar() {
   $("shops").innerHTML = Object.keys(COUNTRIES).map((c) => {
     const shops = all.filter((s) => countryOf({ shop: s }) === c).sort();
     if (!shops.length) return "";
-    return `<div class="shop-row"><button class="country" data-country="${c}" title="Alle Geschäfte in diesem Land ein/aus">${COUNTRIES[c]}</button>
-      ${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s].toLocaleString("de-DE")}</small></button>`).join("")}</div>`;
-  }).join("") + `<div class="shop-row"><button class="country" data-all="on">alle an</button><button class="country" data-all="off">alle aus</button></div>`;
+    const on = shops.filter((s) => activeShops.has(s)).length, folded = foldedCountries().has(c);
+    return `<div class="shop-row country-row${folded ? " folded" : ""}${on ? "" : " off"}">
+      <span class="country-head"><button class="fold" data-fold="${c}" aria-expanded="${!folded}" title="Ein-/Ausklappen">${folded ? "▸" : "▾"} ${COUNTRIES[c]} <small>${shops.length} ${shops.length === 1 ? "Geschäft" : "Geschäfte"}</small></button>
+      <button class="switch" data-country="${c}" aria-pressed="${on > 0}" title="Ganzes Land ein/aus"><span class="knob"></span>${on === shops.length ? "an" : on ? `${on}/${shops.length}` : "aus"}</button></span>
+      <span class="country-shops">${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s].toLocaleString("de-DE")}</small></button>`).join("")}</span></div>`;
+  }).join("") + `<div class="shop-row all-row"><button class="country" data-all="on">alle an</button> · <button class="country" data-all="off">alle aus</button></div>`;
 }
 
 const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
@@ -811,7 +823,7 @@ function initList() {
 
 // ---- Preise im Laden selbst erfassen ---------------------------------------
 const OWN_KEY = "praisfuuss-eigene-preise";
-const OWN_SHOPS = { cactus_lu: "Cactus", delhaize_lu: "Delhaize", lidl_lu: "Lidl", auchan_lu: "Auchan", aldi_lu: "ALDI",
+const OWN_SHOPS = { cactus_lu: "Cactus", delhaize_lu: "Delhaize", grandfrais_lu: "Grand Frais", grandfrais_fr: "Grand Frais", grandfrais_be: "Grand Frais", lidl_lu: "Lidl", auchan_lu: "Auchan", aldi_lu: "ALDI",
   dm_de: "dm", aldi_nord_de: "ALDI Nord", aldi_sued_de: "ALDI SÜD", rewe_de: "REWE", edeka_de: "EDEKA", kaufland_de: "Kaufland", lidl_de: "Lidl", norma_de: "NORMA",
   auchan_fr: "Auchan", carrefour_fr: "Carrefour", leclerc_fr: "E.Leclerc", cora_fr: "Cora", lidl_fr: "Lidl",
   delhaize_be: "Delhaize", colruyt_be: "Colruyt", aldi_be: "ALDI", lidl_be: "Lidl" };

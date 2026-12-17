@@ -2,7 +2,7 @@
 :root {
   --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
   --accent: #0b6bcb; --good: #0f8a4a; --promo: #c2410c;
-  --aldi: #00a0e1; --norma: #d6001c; --dm: #2d3a8c; --cactus: #3c8d2f; --lidl: #0050aa; --auchan: #e2001a; --delhaize: #c8102e; --other: #7a5af8;
+  --aldi: #00a0e1; --norma: #d6001c; --dm: #2d3a8c; --cactus: #3c8d2f; --lidl: #0050aa; --auchan: #e2001a; --delhaize: #c8102e; --grandfrais: #e30613; --other: #7a5af8;
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2b3240; --accent: #5aa5f0; --good: #3fcf82; --promo: #fb923c; }
@@ -223,3 +223,22 @@ main { padding-bottom: 80px; }
 .mine-btn[aria-pressed="true"] { background: var(--own-bg); border-color: var(--own); }
 .mine-btn span:not(:empty) { position: absolute; top: -6px; right: -6px; background: var(--own); color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; min-width: 18px; height: 18px; line-height: 18px; padding: 0 4px; }
 #status { scroll-margin-top: 140px; }
+
+/* Länder ein-/ausklappen */
+.country-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.country-row .fold { border: 0; background: none; color: var(--muted); font-size: 16px; width: 26px; padding: 4px 0; cursor: pointer; }
+.country-row .country small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.country-row.off .country { opacity: .55; }
+.country-row .country-shops { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; padding-left: 32px; }
+.country-row.folded .country-shops { display: none; }
+
+.country-head { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; }
+.country-row .fold { width: auto; flex: 1; text-align: left; color: var(--text); font: inherit; font-weight: 600; }
+.country-row .fold small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.switch { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px 3px 3px; background: var(--bg); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.switch .knob { width: 18px; height: 18px; border-radius: 50%; background: var(--line); }
+.switch[aria-pressed="true"] { background: var(--good); border-color: var(--good); color: #fff; }
+.switch[aria-pressed="true"] .knob { background: #fff; }
+.all-row .country { width: auto !important; min-width: 0; }
+.country-row.off .fold { opacity: .55; }
+.switch[aria-pressed="true"] { flex-direction: row-reverse; padding: 3px 3px 3px 10px; }

@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import aldi, aldi_sued, auchan_lu, cactus_lu, delhaize, delhaize_lu, lidl, norma_de
+from . import aldi, aldi_sued, auchan_lu, cactus_lu, delhaize, delhaize_lu, grand_frais, lidl, norma_de
 from .common import PoliteSession, Product, parse_price, parse_unit_price, unit_from_quantity
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +28,9 @@ SHOPS = {
     "aldi_sued_de": aldi_sued.scrape,
     "auchan_lu": auchan_lu.scrape,
     "delhaize_be": delhaize.scrape,
+    "grandfrais_lu": grand_frais.scrape_lu,
+    "grandfrais_be": grand_frais.scrape_be,
+    "grandfrais_fr": grand_frais.scrape_fr,
     "lidl_de": lidl.scrape_de,
     "lidl_fr": lidl.scrape_fr,
     "norma_de": norma_de.scrape,

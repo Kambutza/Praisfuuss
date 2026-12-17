@@ -177,3 +177,21 @@ def test_delhaize_lu_folders_and_text():
     assert pages[1] == "Croquettes Au fromage ou aux crevettes ** Combinez & proﬁtez DELHAIZE 160 g"
     assert pages[2] == 'Les prix indiqués sont "valables" au Luxembourg.'
     assert delhaize_lu.valid_range(pages[0]) == "17.12. – 25.12.2026"
+
+
+def test_grand_frais_offers():
+    from scraper import grand_frais
+    items = grand_frais.parse_offers(read("grandfrais_offres.html"), "grandfrais_lu", "contern")
+    got = {p.name: p for p in items}
+    assert len(items) == 4
+    pomme = got["Pomme Pirouette"]
+    assert (pomme.price, pomme.unit_price, pomme.base_unit, pomme.country) == (1.99, 1.99, "kg", "LU")
+    assert pomme.promo == "Du 15/12 au 19/12" and pomme.image.startswith("https://dam-content.bynder.com/")
+    jus = got["Jus de pomme de Noël aux épices"]
+    assert (jus.price, jus.old_price, jus.unit_price, jus.base_unit) == (2.75, 2.99, 2.75, "l")
+    assert "5€50 le lot de 2" in jus.promo
+    yaourt = got["Yaourts aux fruits de saison hiver"]
+    assert (yaourt.price, yaourt.unit_price, yaourt.base_unit, yaourt.sales_unit) == (2.49, 3.32, "kg", "Le lot de 6x125 g")
+    assert yaourt.promo.endswith("Offre app")
+    assert got["Formaggio grattugiato"].unit_price == 12.90
+    assert grand_frais.euro("21€") == 21.0
