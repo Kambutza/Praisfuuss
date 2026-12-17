@@ -1,0 +1,55 @@
+import json
+from pathlib import Path
+
+from scraper import run
+
+FIX = Path(__file__).parent / "fixtures"
+PAGES = {
+    "https://www.aldi.lu/produits.html": "aldi_lait.html",
+    "https://www.aldi.lu/produits/produits-laitiers-oeufs-et-beurre/lait.html": "aldi_lait.html",
+    "https://www.aldi.lu/produits/produits-laitiers-oeufs-et-beurre/oeufs.html": "aldi_lait.html",
+    "https://www.norma-online.de/de/angebote/": "norma_angebote.html",
+    "https://www.norma-online.de/de/angebote/ab-montag,-14.12.26/": "norma_angebote.html",
+    "https://www.norma-online.de/de/angebote/ab-mittwoch,-16.12.26/": "norma_angebote.html",
+    "https://www.cactus.lu/fr/catalogues-et-promotions": "cactus_catalogues.html",
+}
+
+
+class FakeResp:
+    def __init__(self, text): self.text = text
+
+
+class FakeSession:
+    def get(self, url):
+        return FakeResp((FIX / PAGES[url]).read_text(encoding="utf-8"))
+
+
+def test_run_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "DATA", tmp_path)
+    monkeypatch.setattr(run, "PoliteSession", FakeSession)
+    assert run.main([]) == 0
+    products = json.loads((tmp_path / "products.json").read_text())
+    assert {p["shop"] for p in products} == {"aldi_lu", "norma_de"}
+    assert len(products) == 4  # doppelte URLs werden zusammengefasst
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    assert meta["shops"]["aldi_lu"]["count"] == 2 and meta["shops"]["cactus_lu"]["ok"]
+    hist = json.loads((tmp_path / "history.json").read_text())
+    assert all(len(v) == 1 for v in hist.values())
+    # zweiter Lauf mit gleichem Preis: Verlauf wächst nicht
+    run.main([])
+    hist = json.loads((tmp_path / "history.json").read_text())
+    assert all(len(v) == 1 for v in hist.values())
+
+
+def test_failed_shop_keeps_old_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "DATA", tmp_path)
+    monkeypatch.setattr(run, "PoliteSession", FakeSession)
+    run.main([])
+
+    def boom(session): raise RuntimeError("Seite geändert")
+    monkeypatch.setitem(run.SHOPS, "norma_de", boom)
+    run.main([])
+    products = json.loads((tmp_path / "products.json").read_text())
+    assert sum(p["shop"] == "norma_de" for p in products) == 2
+    meta = json.loads((tmp_path / "meta.json").read_text())
+    assert meta["shops"]["norma_de"]["ok"] is False

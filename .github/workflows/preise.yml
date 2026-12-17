@@ -1,0 +1,42 @@
+name: Preise sammeln
+
+on:
+  schedule:
+    - cron: "30 5 * * *"   # täglich ca. 6:30 Uhr Luxemburger Zeit
+  workflow_dispatch:        # manuell starten: Tab "Actions" -> "Run workflow"
+  push:
+    paths: ["scraper/**", "config/**", "tests/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preise
+  cancel-in-progress: false
+
+jobs:
+  sammeln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - name: Tests
+        run: python -m pytest -q
+      - name: Preise abrufen
+        run: python -m scraper.run
+      - name: Daten speichern
+        run: |
+          git config user.name "preis-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo "Keine Änderungen."
+          else
+            git commit -m "Preise vom $(date -u +%Y-%m-%d)"
+            git push
+          fi

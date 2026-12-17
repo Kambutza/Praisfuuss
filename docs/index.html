@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preisvergleich Supermärkte</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Preisvergleich</h1>
+    <p class="sub">ALDI Luxemburg, NORMA und eigene Preise, täglich aktualisiert</p>
+    <div class="search">
+      <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, butter, kaffee" autocomplete="off" autofocus>
+    </div>
+    <div class="controls">
+      <div id="shops" class="chips" role="group" aria-label="Shops"></div>
+      <label class="toggle"><input type="checkbox" id="onlyPromo"> nur Angebote</label>
+      <label>Sortieren
+        <select id="sort">
+          <option value="unit">Grundpreis (€/kg, €/l)</option>
+          <option value="price">Preis</option>
+          <option value="saving">Ersparnis</option>
+          <option value="name">Name</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main>
+    <section id="summary" class="summary" hidden></section>
+    <p id="status" class="status">Lade Preise …</p>
+    <ul id="results" class="results"></ul>
+    <button id="more" class="more" hidden>Mehr anzeigen</button>
+
+    <section class="flyers">
+      <h2>Cactus-Prospekte</h2>
+      <p class="hint">Cactus veröffentlicht keine Online-Preise, nur Blätter-Prospekte. Preise daraus kannst du in <code>config/eigene_preise.csv</code> eintragen.</p>
+      <div id="flyers" class="flyer-row"></div>
+    </section>
+  </main>
+
+  <footer id="meta"></footer>
+  <script src="app.js"></script>
+</body>
+</html>
