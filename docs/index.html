@@ -35,9 +35,11 @@
       </div>
     </section>
 
+    <div id="importNote" class="import-note" hidden></div>
     <details id="liste" class="liste">
       <summary>🧺 Einkaufskorb <span id="listCount"></span> mit Gesamtpreis je Shop und Land</summary>
-      <div class="list-form"><button type="button" id="clearList" class="ghost">Korb leeren</button></div>
+      <div class="list-form"><button type="button" id="toPhone" class="ghost">📱 Aufs Handy</button> <button type="button" id="clearList" class="ghost">Korb leeren</button></div>
+      <div id="qrBox" class="qr-box" hidden></div>
       <div id="listTable"></div>
     </details>
 
@@ -103,6 +105,7 @@
   </dialog>
 
   <footer id="meta"></footer>
+  <script src="qrcode.js"></script>
   <script src="synonyme.js"></script>
   <script src="app.js"></script>
 </body>

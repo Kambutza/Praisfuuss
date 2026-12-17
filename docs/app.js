@@ -128,6 +128,7 @@ async function init() {
   });
   $("more").addEventListener("click", () => { shown += PAGE; render(); });
   $("results").addEventListener("click", toggleDetail);
+  importBasket(); renderShopBar();
   update();
   initList();
 }
@@ -506,7 +507,7 @@ function planText(bp) {
 }
 
 function bestPlanHTML(rows, shops, perCountry, bestCountry) {
-  const bp = bestPlan(rows, shops);
+  const bp = bestPlan(rows, shops), done = loadDone();
   bestPlanHTML.last = bp;
   if (!Object.keys(bp.plan).length) return "";
   const stops = Object.values(bp.plan).reduce((n, x) => n + Object.keys(x).length, 0);
@@ -521,14 +522,77 @@ function bestPlanHTML(rows, shops, perCountry, bestCountry) {
     ${Object.keys(COUNTRIES).filter((c) => bp.plan[c]).map((c) => `<div class="plan-country"><h4>${COUNTRIES[c]}</h4>
       ${Object.entries(bp.plan[c]).map(([shop, items]) => `<div class="plan-shop" style="--c:${shopColor(shop)}"><b>${esc(SHOPS[shop] || shop)}</b>
         <span class="plan-shop-sum">${eur(items.reduce((n, x) => n + x.cost, 0))}</span>
-        <ul>${items.map((x) => `<li><label><input type="checkbox"> ${x.qty} × ${esc(x.q.name)}${x.q.sales_unit ? ` <small>${esc(x.q.sales_unit)}</small>` : ""}${x.approx ? ` <small>(ähnlich)</small>` : ""}</label><span>${eur(x.cost)}</span></li>`).join("")}</ul></div>`).join("")}
+        <ul>${items.map((x) => `<li class="${done.has(x.q.id) ? "done" : ""}"><label><input type="checkbox" data-done="${esc(x.q.id)}"${done.has(x.q.id) ? " checked" : ""}> ${x.qty} × ${esc(x.q.name)}${x.q.sales_unit ? ` <small>${esc(x.q.sales_unit)}</small>` : ""}${x.approx ? ` <small>(ähnlich)</small>` : ""}</label><span>${eur(x.cost)}</span></li>`).join("")}</ul></div>`).join("")}
     </div>`).join("")}
     ${bp.missing.length ? `<p class="hint">Nirgends gefunden: ${esc(bp.missing.join(", "))}</p>` : ""}
     <p class="hint">Preise ohne Gewähr. Fahrtkosten sind nicht eingerechnet.</p>
   </section>`;
 }
 
+// ---- Korb vom Computer aufs Handy (QR-Code) -------------------------------
+const DONE_KEY = "praisfuuss-abgehakt";
+const loadDone = () => { try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY)) || []); } catch { return new Set(); } };
+const b64u = (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)));
+
+/** Link, der den ganzen Korb enthält (Produkt-Nummern, Anzahl, abgehakt; eigene Preise komplett). */
+function basketLink() {
+  const list = loadList();
+  const own = loadOwn().filter((o) => list.some((it) => it.id === o.id))
+    .map(({ synced, ...o }) => o);
+  const data = { k: list.map((it) => [it.id, it.qty, it.name, it.shop]), d: [...loadDone()] };
+  if (own.length) data.o = own;
+  return `${location.origin}${location.pathname}#korb=${b64u(JSON.stringify(data))}`;
+}
+
+function showQR() {
+  const box = $("qrBox");
+  if (!box.hidden) { box.hidden = true; return; }
+  if (!loadList().length) { box.hidden = false; box.innerHTML = `<p class="hint">Der Korb ist noch leer.</p>`; return; }
+  const url = basketLink();
+  let svg = "";
+  try { const qr = qrcode(0, "L"); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true }); }
+  catch { svg = `<p class="hint">Der Korb ist zu groß für einen QR-Code. Nimm den Link unten.</p>`; }
+  box.hidden = false;
+  box.innerHTML = `<div class="qr">${svg}</div>
+    <p>Mit der Handy-Kamera scannen: Der Korb und die günstigste Einkaufsliste öffnen sich dort, zum Abhaken im Laden.</p>
+    <button type="button" id="copyLink" class="ghost">Link kopieren</button>`;
+  $("copyLink").onclick = async () => { try { await navigator.clipboard.writeText(url); $("copyLink").textContent = "Kopiert ✓"; } catch { prompt("Link:", url); } };
+}
+
+/** Beim Öffnen eines Korb-Links: Korb übernehmen (der alte lässt sich zurückholen). */
+function importBasket() {
+  const m = location.hash.match(/^#korb=([\w-]+)/); if (!m) return;
+  let data; try { data = JSON.parse(unb64u(m[1])); } catch { return; }
+  window.history.replaceState(null, "", location.pathname + location.search);
+  const before = { list: localStorage.getItem(LIST_KEY), done: localStorage.getItem(DONE_KEY) };
+  if (data.o?.length) {
+    const own = loadOwn(), have = new Set(own.map((o) => o.url));
+    data.o.filter((o) => !have.has(o.url)).forEach((o) => { own.push({ ...o, synced: true }); addProduct(o); activeShops.add(o.shop); });
+    localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  }
+  saveList((data.k || []).map(([id, qty, name, shop]) => ({ id, qty, name, shop })));
+  localStorage.setItem(DONE_KEY, JSON.stringify(data.d || []));
+  const note = $("importNote");
+  note.hidden = false;
+  note.innerHTML = `✓ Einkaufsliste vom anderen Gerät übernommen (${data.k.length} Produkte). <button type="button" class="linkbtn" id="undoImport">Rückgängig</button>`;
+  $("undoImport").onclick = () => {
+    before.list ? localStorage.setItem(LIST_KEY, before.list) : localStorage.removeItem(LIST_KEY);
+    before.done ? localStorage.setItem(DONE_KEY, before.done) : localStorage.removeItem(DONE_KEY);
+    note.hidden = true; renderList();
+  };
+  $("liste").open = true;
+  setTimeout(() => $("plan")?.scrollIntoView({ behavior: "smooth" }), 300);
+}
+
 function initList() {
+  $("toPhone").addEventListener("click", showQR);
+  $("listTable").addEventListener("change", (e) => {
+    const k = e.target.dataset.done; if (k == null) return;
+    const done = loadDone(); e.target.checked ? done.add(k) : done.delete(k);
+    localStorage.setItem(DONE_KEY, JSON.stringify([...done]));
+    e.target.closest("li").classList.toggle("done", e.target.checked);
+  });
   $("listTable").addEventListener("click", async (e) => {
     if (e.target.id === "printPlan") { document.body.classList.add("print-plan"); window.print(); setTimeout(() => document.body.classList.remove("print-plan"), 500); }
     if (e.target.id === "sharePlan") {
@@ -553,7 +617,7 @@ function initList() {
     const i = e.target.dataset.del; if (i == null) return;
     const list = loadList(); list.splice(+i, 1); saveList(list); renderList();
   });
-  $("clearList").addEventListener("click", () => { saveList([]); renderList(); });
+  $("clearList").addEventListener("click", () => { saveList([]); localStorage.removeItem(DONE_KEY); $("qrBox").hidden = true; renderList(); });
   renderList();
 }
 

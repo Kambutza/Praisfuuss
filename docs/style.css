@@ -165,3 +165,13 @@ main { padding-bottom: 80px; }
 .suggest small { display: block; color: var(--muted); font-size: 12px; }
 .legend { font-size: 12px; color: var(--muted); }
 .legend .own-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--own-bg); border: 2px solid var(--own); vertical-align: -1px; }
+
+/* Korb aufs Handy */
+.qr-box { text-align: center; padding: 10px; margin: 8px 0; border: 1px dashed var(--line); border-radius: 12px; }
+.qr-box .qr { width: min(260px, 70vw); margin: 0 auto; background: #fff; border-radius: 8px; }
+.qr-box .qr svg { display: block; width: 100%; height: auto; }
+.qr-box p { font-size: 14px; }
+.import-note { background: var(--card); border: 1px solid var(--good); color: var(--text); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.import-note .linkbtn, .qr-box .linkbtn { border: none; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+.plan li.done label { text-decoration: line-through; color: var(--muted); }
+.plan li input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; }
