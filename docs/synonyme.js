@@ -15,7 +15,7 @@ tee, thé, the
 zucker, sucre
 mehl, farine
 reis, riz
-nudeln, pâtes, pates, pasta, spaghetti
+nudeln, pâtes, pates, pasta
 wasser, eau
 mineralwasser, eau minérale
 saft, jus

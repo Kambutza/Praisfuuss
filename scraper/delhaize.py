@@ -24,6 +24,11 @@ TOP_CATEGORY = re.compile(r"/fr/shop/[A-Za-z0-9-]+/c/(v2[A-Z]{3})\b")
 SKIP = {"v2NEW", "v2BIO", "v2WEB", "v2BRA", "v2KAZ"}  # Sammel-Kategorien, nur Dubletten
 
 
+# Hauptkategorien, falls die Shop-Seite sie nicht im HTML mitliefert
+FALLBACK = ["v2ALC", "v2APE", "v2BAB", "v2BAK", "v2CAN", "v2CLE", "v2CON", "v2DAI", "v2DEL", "v2DRI",
+            "v2EOY", "v2FRO", "v2FRU", "v2HYG", "v2MEA", "v2NON", "v2PET", "v2SAL", "v2SPE", "v2SPO", "v2SWE", "v2WIN"]
+
+
 def category_codes(html: str) -> list[str]:
     return sorted({m for m in TOP_CATEGORY.findall(html)} - SKIP)
 
@@ -71,7 +76,12 @@ def parse_products(data: dict) -> tuple[list[Product], int]:
 
 
 def scrape(session: PoliteSession) -> list[Product]:
-    codes = category_codes(session.get(SHOP_PAGE).text)
+    try:
+        codes = category_codes(session.get(SHOP_PAGE).text)
+    except Exception as e:
+        log.warning("Delhaize Shop-Seite: %s", e)
+        codes = []
+    codes = codes or FALLBACK
     log.info("Delhaize: %d Kategorien", len(codes))
     headers = {"x-apollo-operation-name": "GetCategoryProductSearch"}
     seen: dict[str, Product] = {}

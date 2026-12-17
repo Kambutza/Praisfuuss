@@ -42,9 +42,44 @@ function concepts(text) {
   return out;
 }
 
-/** Suchwort -> alle Schreibweisen in beiden Sprachen. */
+/** Tippfehler-Abstand (Levenshtein), bricht früh ab. */
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, cur[j]);
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+let VOCAB = [], VOCAB_SET = new Set();
+/** Ähnlich geschriebene Wörter aus den Produktnamen (z. B. spagetti -> spaghetti). */
+function typoFixes(w) {
+  if (w.length < 4 || /\d/.test(w)) return [];
+  const max = w.length <= 5 ? 1 : 2;
+  const found = VOCAB.filter((v) => v !== w && v[0] === w[0]).map((v) => [v, editDistance(w, v, max)]).filter(([, d]) => d <= max);
+  const best = Math.min(...found.map(([, d]) => d));
+  return found.filter(([, d]) => d === best).map(([v]) => v); // nur die ähnlichsten Wörter
+}
+
+/** Suchwort -> alle Schreibweisen in beiden Sprachen, inkl. Tippfehler-Korrektur. */
 function variants(word) {
-  const w = norm(word), set = new Set([w]);
+  const base = norm(word);
+  const known = VOCAB_SET.has(base) || synonymsOf(base).length > 1 || VOCAB.some((v) => v.startsWith(base));
+  const words = known ? [base] : [base, ...typoFixes(base)];
+  const set = new Set();
+  for (const w of words) set.add(w), synonymsOf(w).forEach((t) => set.add(t));
+  return [...set];
+}
+
+function synonymsOf(word) {
+  const w = word, set = new Set([w]);
   for (const g of GROUPS) if (g.some((t) => t === w || (w.length >= 4 && !t.includes(" ") && (t.startsWith(w) || w.startsWith(t))))) g.forEach((t) => set.add(t));
   return [...set];
 }
@@ -65,16 +100,14 @@ async function init() {
   ]);
   products = p.map((x, i) => ({
     ...x, _i: i, _c: concepts([x.brand, x.name].join(" ")), _country: countryOf(x),
-    _s: " " + norm([x.name, x.brand, x.category, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " "),
+    _s: " " + norm([x.name, x.brand, x.sales_unit].join(" ")).replace(/[^a-z0-9%,.' ]+/g, " "),
   }));
   for (const x of products) for (const c of x._c) { if (!index.has(c)) index.set(c, []); index.get(c).push(x._i); }
+  VOCAB = [...new Set(products.flatMap((x) => x._s.split(/[^a-z0-9]+/)).filter((w) => w.length >= 4 && !/\d/.test(w)))];
+  VOCAB_SET = new Set(VOCAB);
   priceHistory = h;
 
-  const shops = [...new Set(products.map((x) => x.shop))]
-    .sort((a, b) => countryOf({ shop: a }).localeCompare(countryOf({ shop: b })) || a.localeCompare(b));
-  shops.forEach((s) => activeShops.add(s));
-  $("shops").innerHTML = shops.map((s) =>
-    `<button class="chip" aria-pressed="true" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(shopLabel(s))}</button>`).join("");
+  renderShopBar();
   renderFlyers(flyers);
   renderMeta(meta);
 
@@ -82,11 +115,16 @@ async function init() {
   if (params.get("q")) $("q").value = params.get("q");
   ["q", "sort", "onlyPromo"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; update(); }));
   $("shops").addEventListener("click", (e) => {
-    const b = e.target.closest(".chip"); if (!b) return;
-    const s = b.dataset.shop, on = b.getAttribute("aria-pressed") === "true";
-    b.setAttribute("aria-pressed", String(!on));
-    on ? activeShops.delete(s) : activeShops.add(s);
-    shown = PAGE; update();
+    const b = e.target.closest("button"); if (!b) return;
+    const all = [...new Set(products.map((x) => x.shop))];
+    if (b.dataset.all) all.forEach((s) => b.dataset.all === "on" ? activeShops.add(s) : activeShops.delete(s));
+    else if (b.dataset.country) {
+      const inC = all.filter((s) => countryOf({ shop: s }) === b.dataset.country);
+      const allOn = inC.every((s) => activeShops.has(s));
+      inC.forEach((s) => allOn ? activeShops.delete(s) : activeShops.add(s));
+    } else if (b.dataset.shop) activeShops.has(b.dataset.shop) ? activeShops.delete(b.dataset.shop) : activeShops.add(b.dataset.shop);
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify(all.filter((s) => !activeShops.has(s))));
+    renderShopBar(); shown = PAGE; update(); renderList();
   });
   $("more").addEventListener("click", () => { shown += PAGE; render(); });
   $("results").addEventListener("click", toggleDetail);
@@ -96,6 +134,27 @@ async function init() {
 
 /** Trifft ein Suchwort? Kurze Wörter nur am Wortanfang (sonst findet „lait“ auch „Luxlait“). */
 const hit = (p, v) => v.length >= 5 ? p._s.includes(v) : p._s.includes(" " + v);
+
+const HIDDEN_KEY = "praisfuuss-ausgeblendet";
+
+/** Leiste oben: alle Geschäfte nach Land, zum Ein- und Ausblenden (wird gespeichert). */
+function renderShopBar() {
+  const counts = {};
+  products.forEach((x) => counts[x.shop] = (counts[x.shop] || 0) + 1);
+  const all = Object.keys(counts);
+  if (!activeShops.size && !renderShopBar.done) {
+    let hidden = [];
+    try { hidden = JSON.parse(localStorage.getItem(HIDDEN_KEY)) || []; } catch {}
+    all.filter((s) => !hidden.includes(s)).forEach((s) => activeShops.add(s));
+    renderShopBar.done = true;
+  }
+  $("shops").innerHTML = Object.keys(COUNTRIES).map((c) => {
+    const shops = all.filter((s) => countryOf({ shop: s }) === c).sort();
+    if (!shops.length) return "";
+    return `<div class="shop-row"><button class="country" data-country="${c}" title="Alle Geschäfte in diesem Land ein/aus">${COUNTRIES[c]}</button>
+      ${shops.map((s) => `<button class="chip" aria-pressed="${activeShops.has(s)}" data-shop="${esc(s)}"><span class="dot" style="background:${shopColor(s)}"></span>${esc(SHOPS[s] || s)} <small>${counts[s].toLocaleString("de-DE")}</small></button>`).join("")}</div>`;
+  }).join("") + `<div class="shop-row"><button class="country" data-all="on">alle an</button><button class="country" data-all="off">alle aus</button></div>`;
+}
 
 const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
 
@@ -353,7 +412,6 @@ function initList() {
     const list = loadList(); list.splice(+i, 1); saveList(list); renderList();
   });
   $("clearList").addEventListener("click", () => { saveList([]); renderList(); });
-  $("shops").addEventListener("click", () => setTimeout(renderList));
   renderList();
 }
 

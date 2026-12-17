@@ -17,21 +17,25 @@
       <input id="q" type="search" placeholder="Produkt suchen, z. B. milch, beurre, kaffee" autocomplete="off" autofocus>
       <button id="addQuery" class="add" type="button" title="Suchbegriff auf die Einkaufsliste">+ Liste</button>
     </div>
-    <div class="controls">
-      <div id="shops" class="chips" role="group" aria-label="Shops"></div>
-      <label class="toggle"><input type="checkbox" id="onlyPromo"> nur Angebote</label>
-      <label>Sortieren
-        <select id="sort">
-          <option value="unit">Grundpreis (€/kg, €/l)</option>
-          <option value="price">Preis</option>
-          <option value="saving">Ersparnis</option>
-          <option value="name">Name</option>
-        </select>
-      </label>
-    </div>
   </header>
 
   <main>
+    <section class="shopbar" aria-label="Geschäfte">
+      <div class="shopbar-head">Geschäfte <small>antippen zum Ein- und Ausblenden</small></div>
+      <div class="controls">
+        <div id="shops" class="chips" role="group" aria-label="Shops"></div>
+        <label class="toggle"><input type="checkbox" id="onlyPromo"> nur Angebote</label>
+        <label>Sortieren
+          <select id="sort">
+            <option value="unit">Grundpreis (€/kg, €/l)</option>
+            <option value="price">Preis</option>
+            <option value="saving">Ersparnis</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
     <details id="liste" class="liste">
       <summary>🧺 Einkaufsliste <span id="listCount"></span> mit Gesamtpreis je Shop und Land</summary>
       <form id="listForm" class="list-form">
