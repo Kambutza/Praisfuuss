@@ -222,6 +222,7 @@ function update() {
   const u = new URL(location); words.length ? u.searchParams.set("q", $("q").value) : u.searchParams.delete("q");
   window.history.replaceState(null, "", u);
   renderSummary(words);
+  renderFlyerHits(words);
   render();
 }
 
@@ -358,12 +359,36 @@ function sparkline(h) {
     <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
+let flyerData = [];
+
+/** Suche im Text der Prospekte (Delhaize LU): zeigt, auf welcher Seite ein Produkt steht. */
+function renderFlyerHits(words) {
+  const el = $("flyerHits");
+  const hits = [];
+  if (words.length) for (const f of flyerData) (f.pages || []).forEach((t, i) => {
+    f._n ||= f.pages.map((x) => " " + norm(x));
+    const n = f._n[i];
+    const pos = words.map((vs) => { for (const v of vs) { const k = v.length >= 5 ? n.indexOf(v) : n.indexOf(" " + v); if (k >= 0) return k + (v.length >= 5 ? 0 : 1); } return -1; });
+    if (pos.every((k) => k >= 0)) hits.push({ f, page: i + 1, k: pos[0] - 1, t });
+  });
+  if (!hits.length) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<div class="sum-head">📰 Steht auch im Prospekt <small>(Preise nur im Prospekt, nicht automatisch verglichen)</small></div><ul>` +
+    hits.slice(0, 6).map(({ f, page, k, t }) => {
+      const src = t.length === f._n[page - 1].length - 1 ? t : f._n[page - 1].slice(1);
+      const a = Math.max(0, k - 50), snip = src.slice(a, k + 90);
+      return `<li><a href="${esc(f.url.replace(/#.*$/, ""))}#p=${page}" target="_blank" rel="noopener"><b>${esc(shopLabel(f.shop))}</b> · ${esc(f.title)}${f.valid ? ` (${esc(f.valid)})` : ""} · Seite ${page} ↗</a>
+        <small>${a ? "… " : ""}${esc(snip)} …</small></li>`;
+    }).join("") + `</ul>${hits.length > 6 ? `<p class="hint">und auf ${hits.length - 6} weiteren Seiten</p>` : ""}`;
+}
+
 function renderFlyers(flyers) {
-  const extra = [{ shop: "delhaize_lu", title: "Folders", url: "https://www.delhaize.lu/fr/folders" }];
+  flyerData = flyers;
+  const extra = flyers.some((f) => f.shop === "delhaize_lu") ? [] : [{ shop: "delhaize_lu", title: "Folders", url: "https://www.delhaize.lu/fr/folders" }];
   $("flyers").innerHTML = [...flyers, ...extra].map((f) =>
     `<a class="flyer" href="${esc(f.url)}" target="_blank" rel="noopener">
       ${f.image ? `<img loading="lazy" src="${esc(f.image)}" alt="">` : `<div class="flyer-ph">${esc(SHOPS[f.shop] || "")}</div>`}
-      <div><b>${esc(shopLabel(f.shop))}</b> ${esc(f.title)}</div></a>`).join("");
+      <div><b>${esc(shopLabel(f.shop))}</b> ${esc(f.title)}${f.valid ? `<small> · ${esc(f.valid)}</small>` : ""}</div></a>`).join("");
 }
 
 function renderMeta(meta) {

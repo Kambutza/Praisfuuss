@@ -164,3 +164,16 @@ def test_aldi_nord_areas():
     from scraper.common import parse_unit_price
     assert parse_unit_price("Liter = 7.98") == (7.98, "l")
     assert parse_unit_price("kg = 3.40") == (3.4, "kg")
+
+
+def test_delhaize_lu_folders_and_text():
+    from scraper import delhaize_lu
+    folders = delhaize_lu.parse_folders(read("delhaize_lu_folders.html"))
+    assert folders == [{"shop": "delhaize_lu", "title": "Les Deals de Delhaize, on dit oui !",
+                        "url": "https://delhaizefolder.lu/d2d512026/",
+                        "image": "https://www.delhaize.lu/fr/file/25944.folders-item/c727/cover.png", "date": "14/12/2026"}]
+    pages = delhaize_lu.parse_pages(read("delhaize_lu_search.js"))
+    assert len(pages) == 3
+    assert pages[1] == "Croquettes Au fromage ou aux crevettes ** Combinez & proﬁtez DELHAIZE 160 g"
+    assert pages[2] == 'Les prix indiqués sont "valables" au Luxembourg.'
+    assert delhaize_lu.valid_range(pages[0]) == "17.12. – 25.12.2026"

@@ -13,7 +13,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import aldi, aldi_sued, auchan_lu, cactus_lu, delhaize, lidl, norma_de
+from . import aldi, aldi_sued, auchan_lu, cactus_lu, delhaize, delhaize_lu, lidl, norma_de
 from .common import PoliteSession, Product, parse_price, parse_unit_price, unit_from_quantity
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +33,7 @@ SHOPS = {
     "norma_de": norma_de.scrape,
 }
 # Shops ohne Online-Preise: nur aktuelle Prospekte verlinken
-FLYERS = {"cactus_lu": cactus_lu.scrape, "lidl_lu": lidl.scrape_lu_flyers}
+FLYERS = {"cactus_lu": cactus_lu.scrape, "delhaize_lu": delhaize_lu.scrape, "lidl_lu": lidl.scrape_lu_flyers}
 log = logging.getLogger("preisvergleich")
 
 

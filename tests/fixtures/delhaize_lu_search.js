@@ -1,0 +1,1 @@
+var textForPages = ["FÊTE. DE.     LUX  S. 51/2026    Jeudi 17/12 -> vendredi 25/12/2026   ","Croquettes Au fromage ou aux crevettes ** Combinez \\& proﬁtez DELHAIZE 160 g","Les prix indiqués sont \"valables\" au Luxembourg."];

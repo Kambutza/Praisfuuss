@@ -11,7 +11,8 @@ zeigt sie zum Suchen und Vergleichen an. Keine API-Schlüssel, keine Kosten.
 | **Delhaize** | 🇧🇪 BE | ganzer Online-Shop delhaize.be |
 | **Lidl** | 🇩🇪 DE, 🇫🇷 FR | Online-Sortiment „Essen & Trinken“ |
 | **NORMA** | 🇩🇪 DE | Wochenangebote |
-| **Cactus, Lidl LU, Delhaize LU** | 🇱🇺 LU | nur Links zu den Prospekten (keine Online-Preise) |
+| **Cactus, Lidl LU** | 🇱🇺 LU | nur Links zu den Prospekten (keine Online-Preise) |
+| **Delhaize LU** | 🇱🇺 LU | kein Online-Shop; der Text der Folders wird durchsucht (Suche zeigt die Prospektseite) |
 | **dm, eigene Preise** | | was du in `config/eigene_preise.csv` einträgst |
 
 **Nicht automatisch möglich:** dm sperrt Bots für seine Preis-Schnittstelle (robots.txt),
@@ -81,4 +82,4 @@ und die letzten bekannten Preise bleiben stehen. Der Parser für jeden Shop lieg
 
 Neue Datei `scraper/<shop>.py` mit einer Funktion `scrape(session) -> list[Product]` anlegen
 und in `scraper/run.py` unter `SHOPS` eintragen. Gute Kandidaten: Lidl.lu (Wochenangebote),
-Delhaize.lu und Auchan.lu (Online-Shops).
+Auchan.lu (Online-Shop, blockt aber GitHub-Server).
