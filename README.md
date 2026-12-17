@@ -1,4 +1,4 @@
-# Praissfuuss – Preisvergleich Supermärkte
+# Praisfuuss – Preisvergleich Supermärkte
 
 Ein kostenloser, privater Preisvergleich für Supermärkte in Luxemburg und an der Grenze.
 Eine GitHub Action sammelt jeden Morgen die Preise, eine kleine Webseite (GitHub Pages)
@@ -18,7 +18,7 @@ markiert Angebote und Tiefstpreise und zeigt beim Antippen eines Produkts den Pr
 
 1. **GitHub Pages einschalten:** Repo → *Settings* → *Pages* → *Build and deployment*:
    Source „Deploy from a branch“, Branch `main`, Ordner `/docs` → *Save*.
-   Die Seite ist danach unter `https://kambutza.github.io/Praissfuuss/` erreichbar.
+   Die Seite ist danach unter `https://kambutza.github.io/Praisfuuss/` erreichbar.
    (Kostenlos nur bei öffentlichen Repos.)
 2. **Action erlauben zu speichern:** *Settings* → *Actions* → *General* → *Workflow permissions*
    → „Read and write permissions“ → *Save*.

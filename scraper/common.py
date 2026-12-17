@@ -12,7 +12,7 @@ import requests
 
 USER_AGENT = (
     "preisvergleich-bot/1.0 (privater Preisvergleich; "
-    "+https://github.com/Kambutza/Praissfuuss)"
+    "+https://github.com/Kambutza/Praisfuuss)"
 )
 DELAY_SECONDS = 1.5  # Pause zwischen zwei Anfragen an denselben Shop
 
