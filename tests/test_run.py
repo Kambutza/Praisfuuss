@@ -30,7 +30,11 @@ ONLY = {"aldi_lu", "norma_de"}
 
 
 @pytest.fixture(autouse=True)
-def few_shops(monkeypatch):
+def few_shops(monkeypatch, tmp_path_factory):
+    # echte selbst erfasste Preise im Repo dürfen die Tests nicht beeinflussen
+    empty = tmp_path_factory.mktemp("leer")
+    monkeypatch.setattr(run, "ROOT", empty)
+    monkeypatch.setattr(run, "OWN_PRICES", empty / "config" / "eigene_preise.csv")
     monkeypatch.setattr(run, "SHOPS", {k: v for k, v in run.SHOPS.items() if k in ONLY})
     monkeypatch.setattr(run, "FLYERS", {"cactus_lu": run.FLYERS["cactus_lu"]})
 
@@ -111,3 +115,13 @@ def test_zuordnung(tmp_path):
     (d / "2026-12-17-a.csv").write_text("von,shop,nach,datum\nA,aldi_be,B,2026-12-17\nA,lidl_fr,none,2026-12-17\nC,aldi_lu,D,2026-12-17\n", encoding="utf-8")
     (d / "2026-12-18-b.csv").write_text("von,shop,nach,datum\nA,aldi_be,E,2026-12-18\nC,aldi_lu,,2026-12-18\n", encoding="utf-8")
     assert zuordnung.build(tmp_path) == {"A>aldi_be": "E", "A>lidl_fr": "none"}
+
+
+def test_own_prices_deleted(tmp_path, monkeypatch):
+    (tmp_path / "config" / "preise").mkdir(parents=True)
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "OWN_PRICES", tmp_path / "config" / "eigene_preise.csv")
+    head = "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean,standardpreis,angebotspreis,gueltig_bis,bild,match,geloescht\n"
+    (tmp_path / "config" / "preise" / "1.csv").write_text(head + '"cactus_lu","Cola","","1","","","2026-12-17","eigen:1","","1","","","","",""\n"cactus_lu","Lait","","1","","","2026-12-17","eigen:2","","1","","","","",""\n', encoding="utf-8")
+    (tmp_path / "config" / "preise" / "2.csv").write_text(head + '"cactus_lu","Cola","","1","","","2026-12-17","eigen:1","","1","","","","","ja"\n', encoding="utf-8")
+    assert [p.name for p in run.own_prices("2026-12-18")] == ["Lait"]

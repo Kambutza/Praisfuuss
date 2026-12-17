@@ -68,6 +68,9 @@ def own_prices(today: str | None = None) -> list[Product]:
         with path.open(encoding="utf-8") as f:
             for row in csv.DictReader(r for r in f if not r.startswith("#")):
                 row = {k: (v or "").strip() for k, v in row.items() if k}
+                if row.get("geloescht") and row.get("link"):  # auf der Webseite gelöscht
+                    out = [p for p in out if p.url != row["link"]]
+                    continue
                 regular = parse_price(row.get("standardpreis"))
                 offer = parse_price(row.get("angebotspreis"))
                 until = _iso_date(row.get("gueltig_bis", ""))

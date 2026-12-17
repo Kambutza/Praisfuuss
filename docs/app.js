@@ -130,7 +130,8 @@ async function init() {
 
   const params = new URLSearchParams(location.search);
   if (params.get("q")) $("q").value = params.get("q");
-  ["q", "sort", "onlyPromo"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; update(); }));
+  if (params.get("meine")) $("onlyMine").checked = true;
+  ["q", "sort", "onlyPromo", "onlyMine"].forEach((id) => $(id).addEventListener("input", () => { shown = PAGE; update(); }));
   $("shops").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     const all = [...new Set(products.map((x) => x.shop))];
@@ -194,6 +195,7 @@ function applyOffer(x) {
     p.price = p.regular_price;
     if (p.offer_price != null) p._note = `Angebot bis ${deDate(p.valid_until)} abgelaufen, wieder Standardpreis`;
   } else p._expired = true; // abgelaufenes Angebot ohne Standardpreis: ausblenden
+  if (p.deleted) p._expired = true;
   const q = parseQty(p.sales_unit || "");
   if (q && q.amount && p.sales_unit) { p.unit_price = Math.round(p.price / q.amount * 100) / 100; p.base_unit = q.unit; }
   return p;
@@ -227,18 +229,20 @@ const saving = (p) => p.old_price ? (p.old_price - p.price) / p.old_price : 0;
 
 function update() {
   const words = $("q").value.trim().split(/[\s\-–/]+/).filter(Boolean).map(variants);
-  const promo = $("onlyPromo").checked;
+  const promo = $("onlyPromo").checked, mine = $("onlyMine").checked;
   current = products.filter((p) =>
-    !p._expired && activeShops.has(p.shop) && words.every((vs) => vs.some((v) => hit(p, v))) &&
+    !p._expired && (mine ? p._own : activeShops.has(p.shop)) && words.every((vs) => vs.some((v) => hit(p, v))) &&
     (!promo || p.old_price || p.promo));
+  $("mineCount").textContent = `(${products.filter((p) => p._own && !p._expired).length})`;
   const by = {
     unit: (a, b) => (a.unit_price ?? Infinity) - (b.unit_price ?? Infinity) || a.price - b.price,
     price: (a, b) => a.price - b.price,
     saving: (a, b) => saving(b) - saving(a),
     name: (a, b) => a.name.localeCompare(b.name, "de"),
   }[$("sort").value];
-  current.sort(by);
+  current.sort(mine ? (a, b) => (b.entered || "").localeCompare(a.entered || "") || String(b.url).localeCompare(String(a.url), "de", { numeric: true }) : by);
   const u = new URL(location); words.length ? u.searchParams.set("q", $("q").value) : u.searchParams.delete("q");
+  mine ? u.searchParams.set("meine", "1") : u.searchParams.delete("meine");
   window.history.replaceState(null, "", u);
   renderSummary(words);
   renderFlyerHits(words);
@@ -280,7 +284,7 @@ function itemHTML(p, extra = "") {
         <div class="brand">${esc([p.brand, p.sales_unit].filter(Boolean).join(" · "))}</div>
         ${p.promo ? `<div class="promo${p._offer ? " offer" : ""}">${p._offer ? "🏷️ " : ""}${esc(p.promo)}</div>` : ""}
         ${p._note ? `<div class="expired">${esc(p._note)}</div>` : ""}
-        ${p._own ? `<div class="own-tag">✍️ selbst erfasst${p.entered ? " am " + deDate(p.entered) : ""}${p.regular_price != null && p._offer && !p.old_price ? ` · Standardpreis ${eur(p.regular_price)}` : ""} <button class="edit" data-pid="${p._i}" title="Preis ändern">✏️ ändern</button></div>` : ""}
+        ${p._own ? `<div class="own-tag">✍️ selbst erfasst${p.entered ? " am " + deDate(p.entered) : ""}${p.regular_price != null && p._offer && !p.old_price ? ` · Standardpreis ${eur(p.regular_price)}` : ""} <button class="edit" data-pid="${p._i}" title="Preis ändern">✏️ ändern</button> <button class="edit del" data-del-own="${p._i}" title="Eintrag löschen">🗑</button></div>` : ""}
         ${low ? `<div class="low">Tiefstpreis seit Beobachtung</div>` : ""}${extra}
       </div>
       <div class="price">
@@ -295,6 +299,7 @@ function render() {
   const q = $("q").value.trim();
   $("status").innerHTML = !products.length
     ? "Noch keine Daten. Die GitHub Action sammelt die Preise einmal täglich."
+    : $("onlyMine").checked ? `✍️ ${current.length} selbst erfasste ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${esc(q)}“` : ""}, neueste zuerst · Link zum Merken: <a href="?meine=1">Meine Produkte</a> · <button type="button" class="linkbtn" id="mineOff">alle Produkte zeigen</button>` + (current.length ? "" : " · Noch nichts erfasst: unten rechts „📷 Preis erfassen“.")
     : `${current.length.toLocaleString("de-DE")} ${current.length === 1 ? "Produkt" : "Produkte"}${q ? ` für „${esc(q)}“` : ""} · Antippen zeigt dasselbe Produkt in den anderen Ländern` +
       (current.some((p) => p._own) ? ` · <span class="legend"><span class="own-dot"></span> lila = selbst erfasst, die anderen sammelt der Bot täglich</span>` : "");
   $("results").innerHTML = current.slice(0, shown).map((p, i) =>
@@ -769,6 +774,9 @@ function initList() {
     }
   });
   $("results").addEventListener("click", (e) => {
+    if (e.target.id === "mineOff") { $("onlyMine").checked = false; shown = PAGE; update(); return; }
+    const dl = e.target.closest("[data-del-own]");
+    if (dl) { e.stopPropagation(); const p = products[+dl.dataset.delOwn]; if (p && confirm(`„${p.name}“ bei ${SHOPS[p.shop] || p.shop} löschen?`)) deleteOwn(p); return; }
     const ed = e.target.closest(".edit");
     if (ed) { e.stopPropagation(); const p = products[+ed.dataset.pid]; if (p) editOwn(p); return; }
     const b = e.target.closest(".basket"); if (!b) return;
@@ -853,6 +861,18 @@ function openEntry(prefill = {}) {
   $("suggest").hidden = true;
   f.dispatchEvent(new Event("input"));
   d.showModal();
+}
+
+/** Eigenen Preis löschen (auch auf GitHub, über eine Lösch-Zeile). */
+function deleteOwn(p) {
+  const own = loadOwn().filter((o) => o.url !== p.url);
+  const { _i, _c, _h, _s, _country, _own, _old, _expired, _offer, _note, _pack, _var, ...rest } = p;
+  own.push({ ...rest, deleted: true, synced: false });
+  localStorage.setItem(OWN_KEY, JSON.stringify(own));
+  p._expired = true; p.deleted = true;
+  products.forEach((x) => { if (x._old) { x._old = false; x._expired = !!applyOffer(x)._expired; } });
+  markSuperseded(); update(); renderList();
+  syncOwn().catch(() => {});
 }
 
 /** Eigenen Preis zum Ändern öffnen (z. B. Angebot verlängern oder Standardpreis nachtragen). */
@@ -943,10 +963,10 @@ const ghRepo = () => ({ owner: location.hostname.split(".")[0], repo: location.p
 
 function toCSV(rows) {
   const csvq = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  return "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean,standardpreis,angebotspreis,gueltig_bis,bild,match\n" + rows.map((x) =>
+  return "shop,produkt,marke,preis,menge,grundpreis,datum,link,ean,standardpreis,angebotspreis,gueltig_bis,bild,match,geloescht\n" + rows.map((x) =>
     [x.shop, x.name, x.brand, fmtNum(x.offer_price ?? x.regular_price ?? x.price), x.sales_unit, "",
      x.entered || "", x.url, x.ean, fmtNum(x.regular_price), fmtNum(x.offer_price), x.valid_until || "",
-     x.image || "", x.match || ""].map(csvq).join(",")).join("\n") + "\n";
+     x.image || "", x.match || "", x.deleted ? "ja" : ""].map(csvq).join(",")).join("\n") + "\n";
 }
 
 const newFileName = () => `config/preise/${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}-${Math.random().toString(36).slice(2, 6)}.csv`;
@@ -1101,7 +1121,7 @@ async function scanBarcode() {
 function markSuperseded() {
   const groups = new Map();
   for (const p of products) {
-    if (!p._own) continue;
+    if (!p._own || p.deleted) continue;
     const k = p.shop + "|" + (p.ean ? p.ean.replace(/^0+/, "") : norm(p.name) + "|" + norm(p.sales_unit || ""));
     (groups.get(k) || groups.set(k, []).get(k)).push(p);
   }
